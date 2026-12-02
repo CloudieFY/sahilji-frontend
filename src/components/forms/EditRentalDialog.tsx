@@ -260,10 +260,10 @@ export function EditRentalDialog({
   // representative selection (rentalController.updateRental) and with every other
   // page (DeliveriesPage) that reads or writes bill-level money.
   const mainBillRental = useMemo(() => {
-    if (!rental.billNo) return rental;
+    if (!open || !rental.billNo) return rental;
     const related = rentals.filter(r => r.billNo === rental.billNo);
     return getBillRepresentative(related) ?? rental;
-  }, [rentals, rental]);
+  }, [open, rentals, rental]);
 
   const createFormState = (entry: Rental, payments?: Array<{ amount: number; date: string }>) => {
     const entryItem = getItem(entry.itemId);
@@ -315,11 +315,12 @@ export function EditRentalDialog({
   const [securityRefundInput, setSecurityRefundInput] = useState<string>("");
 
   const relatedRentals = useMemo(() => {
+    if (!open) return [rental];
     if (rental.billNo) {
       return rentals.filter((r) => r.billNo === rental.billNo);
     }
     return [rental];
-  }, [rentals, rental.billNo, rental.id]);
+  }, [open, rentals, rental]);
 
   const billPayments = useMemo(() => {
     // Consolidate all payments from all pieces in the bill into one array. Payments
@@ -414,14 +415,12 @@ export function EditRentalDialog({
   };
 
   useEffect(() => {
-    console.log('[EditRentalDialog] useEffect for form initialization running. Open:', open);
     if (!open) return;
     setForm(createFormState(mainBillRental, billPayments));
     const nextEditors = Object.fromEntries(
       relatedRentals.map((entry) => [entry.id, createItemEditorState(entry)]),
     );
     setItemEditors(nextEditors);
-    console.log('[EditRentalDialog] Form and item editors initialized.');
   }, [open, relatedRentals, getItem, mainBillRental, billPayments]);
 
   const isSafaRental = isSafaItem(rentalItem);
@@ -439,7 +438,19 @@ const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 
   };
 
   const computedPieces = useMemo(() => {
-    console.log('[EditRentalDialog] Computing pieces and aggregates...');
+    if (!open) {
+      return {
+        pieces: [],
+        aggSubtotal: 0,
+        aggCancellationCharges: 0,
+        aggPaid: 0,
+        aggSecurity: 0,
+        aggDiscount: 0,
+        aggSecurityRefundDue: 0,
+        aggTotal: 0,
+        aggFinalDue: 0,
+      };
+    }
     let aggSubtotalLocal = 0;
     let aggPenaltyLocal = 0;
     let aggCancellationChargesLocal = 0;
@@ -498,7 +509,6 @@ const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 
     const aggTotalLocal = aggSubtotalLocal + aggCancellationChargesLocal - aggDiscountLocal + aggSecurityLocal + aggPenaltyLocal;
     const aggFinalDueLocal = Math.max(0, aggTotalLocal - aggPaidLocal);
     const aggSecurityRefundDueLocal = form.status === "returned" && form.securityReturned ? 0 : aggSecurityLocal;
-    console.log('[EditRentalDialog] Aggregates computed:', { aggSubtotalLocal, aggCancellationChargesLocal, aggDiscountLocal, aggSecurityLocal, aggPaidLocal, aggTotalLocal, aggFinalDueLocal });
 
     return {
       pieces,
@@ -511,7 +521,7 @@ const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 
       aggTotal: aggTotalLocal,
       aggFinalDue: aggFinalDueLocal,
     };
-  }, [relatedRentals, getItem, itemEditors, form.discount, form.securityAmount, form.payments, form.status, form.securityReturned]);
+  }, [open, relatedRentals, getItem, itemEditors, form.discount, form.securityAmount, form.payments, form.status, form.securityReturned]);
 
   const piecesData = computedPieces.pieces;
   const aggSubtotal = computedPieces.aggSubtotal;

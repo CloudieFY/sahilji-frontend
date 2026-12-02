@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useState } from "react";
+import { useDeferredValue, useMemo, useEffect, useRef, useState } from "react";
 import { useStore } from "@/data/store";
 import { Button } from "@/components/ui/button";
 import { MessageCircle, Clock } from "lucide-react";
@@ -38,7 +38,12 @@ function getDueAmount(rental: any, allRentals: any[] = []) {
 }
 
 export function ReturnItemsPage() {
-  const { rentals, items, customers, updateRental } = useStore();
+  const { rentals, getItem, getCustomer, updateRental, searchQuery, ensureRentals } = useStore();
+  const deferredGlobalSearch = useDeferredValue(searchQuery);
+
+  useEffect(() => {
+    ensureRentals();
+  }, [ensureRentals]);
   const [role, setRole] = useState("");
 
   useEffect(() => {
@@ -47,26 +52,31 @@ export function ReturnItemsPage() {
 
   const canSeeFinancials = ["admin", "reception"].includes(role);
 
+  const attemptedOverdueIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     const currentStr = today();
     const overdueRentals = rentals.filter((r) => {
       if (r.status !== "active") return false;
+      if (attemptedOverdueIdsRef.current.has(r.id)) return false;
       const endStr = (r.endDate || "").slice(0, 10);
       return endStr && endStr < currentStr;
     });
 
     if (overdueRentals.length > 0) {
-      Promise.all(overdueRentals.map(r => updateRental(r.id, { ...r, status: "overdue" })))
+      overdueRentals.forEach((r) => attemptedOverdueIdsRef.current.add(r.id));
+      Promise.all(overdueRentals.map(r => updateRental(r.id, { status: "overdue" })))
         .catch(err => console.error("Failed to auto-update overdue rentals", err));
     }
   }, [rentals, updateRental]);
 
   const returnItemsList = useMemo(() => {
+    const query = deferredGlobalSearch.trim().toLowerCase();
     const list = rentals
       .filter((r) => r.status === "active" || r.status === "overdue")
       .map((rental) => {
-        const item = items.find((i) => i.id === rental.itemId);
-        const customer = customers.find((c) => c.id === rental.customerId);
+        const item = getItem(rental.itemId);
+        const customer = getCustomer(rental.customerId);
 
         // For upcoming/active, don't recompute price/penalty.
         // For overdue, we still show the due item, but we keep stored values unchanged.
@@ -77,14 +87,30 @@ export function ReturnItemsPage() {
           item,
           priceShown: rental.total,
         };
+      })
+      .filter((r) => {
+        if (!query) return true;
+        const searchable = [
+          r.id,
+          r.billNo,
+          r.itemNo,
+          r.status,
+          r.customer?.name,
+          r.customer?.phone,
+          r.item?.name,
+          r.item?.id,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return searchable.includes(query);
       });
-
 
     // Sort by end date (earliest due first)
     return list.sort(
       (a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime()
     );
-  }, [rentals, items, customers]);
+  }, [rentals, getItem, getCustomer, deferredGlobalSearch]);
 
   const handleWhatsApp = (phone: string, name: string, itemName: string, endDate: string) => {
     const message = `Hello ${name}, ARIHANT COLLECTION  ki taraf se ek reminder! Aapka rented piece "${itemName}" return karne ki due date ${endDate} hai. Please time par return karein taaki koi penalty charges na lage. Thank you!`;

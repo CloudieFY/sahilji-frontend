@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useDeferredValue, useMemo, useState, useRef, useEffect } from "react";
 import { AppShell } from "@/components/AppShell";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useStore } from "@/data/store";
@@ -163,25 +163,37 @@ export default function InventoryPage() {
     }
   }, []);
 
-  const { items, loading, deleteItem, searchQuery, addItem } = useStore();
+  const { items, itemsLoading: loading, deleteItem, searchQuery, addItem, ensureItems } = useStore();
+
+  useEffect(() => {
+    ensureItems({ images: true });
+  }, [ensureItems]);
   const [activeCategory, setActiveCategory] = useState("All");
   const [activeSubcategory, setActiveSubcategory] = useState("All");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 24;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const query = searchQuery.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchQuery);
+  const query = deferredSearch.trim().toLowerCase();
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, activeCategory, activeSubcategory]);
+
   const role = typeof window !== "undefined"
     ? localStorage.getItem("user_role") || "employee"
     : "employee";
 
-  const itemCategories = Array.from(
+  const itemCategories = useMemo(() => Array.from(
     new Set([
       ...Object.values(DEFAULT_CATEGORIES),
       ...items.map((i: any) => i.category).filter(Boolean),
     ]),
-  );
+  ), [items]);
 
-  const dynamicSubcategoryByCategory = items.reduce(
+  const dynamicSubcategoryByCategory = useMemo(() => items.reduce(
     (acc: Record<string, string[]>, item: any) => {
       if (!item.category || !item.subcategory) return acc;
       const current = acc[item.category] || [
@@ -196,35 +208,47 @@ export default function InventoryPage() {
     {
       ...DEFAULT_SUBCATEGORY_BY_CATEGORY,
     } as Record<string, string[]>,
-  );
+  ), [items]);
 
   const categoryOptions = itemCategories;
 
-  const filteredItems = items.filter((i) => {
-    const matchesCategory = activeCategory === "All" || i.category === activeCategory;
-    const matchesSubcategory = activeSubcategory === "All" || i.subcategory === activeSubcategory;
-    const searchable = [
-      i.customId,
-      i.name,
-      i.designer,
-      i.category,
-      i.subcategory,
-      i.size,
-      i.color,
-      i.status,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return matchesCategory && matchesSubcategory && (!query || searchable.includes(query));
-  });
-  
-  // Sort by item number (customId) alphanumerically
-  filteredItems.sort((a, b) => {
-    return a.id.localeCompare(b.id, undefined, {
-      numeric: true,
-      sensitivity: "base",
+  const filteredItems = useMemo(() => {
+    const list = items.filter((i) => {
+      const matchesCategory = activeCategory === "All" || i.category === activeCategory;
+      const matchesSubcategory = activeSubcategory === "All" || i.subcategory === activeSubcategory;
+      if (!matchesCategory || !matchesSubcategory) return false;
+      if (!query) return true;
+      const searchable = [
+        i.customId,
+        i.name,
+        i.designer,
+        i.category,
+        i.subcategory,
+        i.size,
+        i.color,
+        i.status,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return searchable.includes(query);
     });
-  });
+
+    // Sort by item number (customId) alphanumerically
+    list.sort((a, b) => {
+      return a.id.localeCompare(b.id, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    });
+    return list;
+  }, [items, activeCategory, activeSubcategory, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredItems.slice(start, start + PAGE_SIZE);
+  }, [filteredItems, safePage]);
   
   const subcategories =
     activeCategory !== "All"
@@ -486,10 +510,41 @@ export default function InventoryPage() {
             No inventory pieces match your search.
           </Card>
         )}
-        {filteredItems.map((item) => (
+        {paginatedItems.map((item) => (
           <InventoryItemCard key={item.id} item={item} role={role} deletingId={deletingId} handleDelete={handleDelete} />
         ))}
       </div>
+
+      {filteredItems.length > PAGE_SIZE && (
+        <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredItems.length)} of {filteredItems.length} pieces
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <span className="px-2">
+              Page {safePage} of {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

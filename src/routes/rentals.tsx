@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useDeferredValue } from "react";
 
 
 import { AppShell } from "@/components/AppShell";
@@ -91,46 +91,83 @@ export default function RentalsPage() {
     }
   }, [role]);
 
-  const { rentals, getItem, getCustomer, loading, deleteRental, searchQuery } = useStore();
+  const { rentals, getItem, getCustomer, rentalsLoading, deleteRental, searchQuery, ensureRentals } = useStore();
+
+  useEffect(() => {
+    ensureRentals();
+  }, [ensureRentals]);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [localSearch, setLocalSearch] = useState("");
-  const query = (localSearch || searchQuery || "").trim().toLowerCase();
+  const [debouncedLocalSearch, setDebouncedLocalSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 30;
 
-  const filteredRentals = rentals.filter((r) => {
-    const item = getItem(r.itemId);
-    const customer = getCustomer(r.customerId);
-    const dueAmount = getBillDueAmount([r], rentals);
-    const searchable = [
-      r.id,
-      r.billNo,
-      r.itemNo,
-      r.status,
-      r.startDate,
-      r.endDate,
-      r.deliveryDate,
-      String(r.total),
-      String(dueAmount),
-      String(r.discount),
-      String(r.advance),
-      String(r.securityAmount),
-      r.remark,
-      item?.id,
-      item?.name,
-      item?.designer,
-      item?.category,
-      item?.color,
-      customer?.id,
-      customer?.name,
-      customer?.email,
-      customer?.phone,
-      customer?.tier,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return !query || searchable.includes(query);
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedLocalSearch(localSearch), 200);
+    return () => clearTimeout(timer);
+  }, [localSearch]);
+
+  const deferredGlobalSearch = useDeferredValue(searchQuery);
+  const query = (debouncedLocalSearch || deferredGlobalSearch || "").trim().toLowerCase();
+
+  useEffect(() => {
+    setPage(1);
+  }, [query]);
+
+  // Pre-compute bill due amounts once per rentals change in O(R) instead of O(R^2)
+  const billDueMap = useMemo(() => {
+    const groups = new Map<string, typeof rentals>();
+    for (const r of rentals) {
+      const key = r.billNo || r.id;
+      const list = groups.get(key);
+      if (list) list.push(r);
+      else groups.set(key, [r]);
+    }
+    const map = new Map<string, number>();
+    for (const [key, list] of groups.entries()) {
+      map.set(key, getBillDueAmount(list));
+    }
+    return map;
+  }, [rentals]);
+
+  const filteredRentals = useMemo(() => {
+    return rentals.filter((r) => {
+      if (!query) return true;
+      const item = getItem(r.itemId);
+      const customer = getCustomer(r.customerId);
+      const dueAmount = billDueMap.get(r.billNo || r.id) ?? 0;
+      const searchable = [
+        r.id,
+        r.billNo,
+        r.itemNo,
+        r.status,
+        r.startDate,
+        r.endDate,
+        r.deliveryDate,
+        String(r.total),
+        String(dueAmount),
+        String(r.discount),
+        String(r.advance),
+        String(r.securityAmount),
+        r.remark,
+        item?.id,
+        item?.name,
+        item?.designer,
+        item?.category,
+        item?.color,
+        customer?.id,
+        customer?.name,
+        customer?.email,
+        customer?.phone,
+        customer?.tier,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return searchable.includes(query);
+    });
+  }, [rentals, query, getItem, getCustomer, billDueMap]);
 
   const groupedBills = useMemo(() => {
     const list = Array.from(
@@ -169,18 +206,33 @@ export default function RentalsPage() {
     return list;
   }, [filteredRentals]);
 
-  const getUniqueBillBalances = (billsList: typeof groupedBills) => {
-    return billsList.reduce((total, bill) => total + getBillDueAmount(bill.rentals, rentals), 0);
-  };
+  // Calculate balance summary in O(B) using pre-computed billDueMap
+  const balanceSummary = useMemo(() => {
+    let active = 0;
+    let upcoming = 0;
+    let overdue = 0;
+    let returned = 0;
+    let total = 0;
 
-  // Calculate balance summary
-  const balanceSummary = {
-    active: getUniqueBillBalances(groupedBills.filter((bill) => bill.representative.status === "active")),
-    upcoming: getUniqueBillBalances(groupedBills.filter((bill) => bill.representative.status === "upcoming")),
-    overdue: getUniqueBillBalances(groupedBills.filter((bill) => bill.representative.status === "overdue")),
-    returned: getUniqueBillBalances(groupedBills.filter((bill) => bill.representative.status === "returned")),
-    total: getUniqueBillBalances(groupedBills),
-  };
+    for (const bill of groupedBills) {
+      const due = billDueMap.get(bill.key) ?? getBillDueAmount(bill.rentals);
+      total += due;
+      const st = bill.representative.status;
+      if (st === "active") active += due;
+      else if (st === "upcoming") upcoming += due;
+      else if (st === "overdue") overdue += due;
+      else if (st === "returned") returned += due;
+    }
+
+    return { active, upcoming, overdue, returned, total };
+  }, [groupedBills, billDueMap]);
+
+  const totalPages = Math.max(1, Math.ceil(groupedBills.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedBills = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return groupedBills.slice(start, start + PAGE_SIZE);
+  }, [groupedBills, safePage]);
 
   async function handleDelete(id: string, billNo?: string) {
     console.info("[RentalsPage] delete requested", { id });
@@ -197,7 +249,7 @@ export default function RentalsPage() {
     }
   }
 
-  if (loading) {
+  if (rentalsLoading && rentals.length === 0) {
     return (
       <AppShell>
         <div className="flex items-center justify-center h-64">
@@ -264,11 +316,11 @@ export default function RentalsPage() {
               : "No rented items found. Create a rental to show it here."}
           </Card>
         )}
-        {groupedBills.map((bill) => {
+        {paginatedBills.map((bill) => {
           const r = bill.representative;
           const item = getItem(r.itemId);
           const customer = getCustomer(r.customerId);
-          const dueAmount = getBillDueAmount(bill.rentals, rentals);
+          const dueAmount = billDueMap.get(bill.key) ?? 0;
           const itemNames = bill.rentals
             .map((entry) => getItem(entry.itemId)?.name || entry.itemNo || entry.itemId)
             .filter(Boolean);
@@ -402,11 +454,11 @@ export default function RentalsPage() {
                 </TableCell>
               </TableRow>
             )}
-            {groupedBills.map((bill) => {
+            {paginatedBills.map((bill) => {
               const r = bill.representative;
               const item = getItem(r.itemId);
               const customer = getCustomer(r.customerId);
-              const dueAmount = getBillDueAmount(bill.rentals, rentals);
+              const dueAmount = billDueMap.get(bill.key) ?? 0;
               const itemNames = bill.rentals
                 .map((entry) => getItem(entry.itemId)?.name || entry.itemNo || entry.itemId)
                 .filter(Boolean);
@@ -498,6 +550,37 @@ export default function RentalsPage() {
         </Table>
         </div>
       </Card>
+
+      {groupedBills.length > PAGE_SIZE && (
+        <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, groupedBills.length)} of {groupedBills.length} bills
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <span className="px-2">
+              Page {safePage} of {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

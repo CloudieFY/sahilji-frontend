@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useDeferredValue, useMemo, useState, useEffect } from "react";
 
 import { AppShell } from "@/components/AppShell";
 import { useStore } from "@/data/store";
@@ -69,9 +69,27 @@ export default function CustomersPage() {
     }
   }, []);
 
-  const { customers, rentals, loading, searchQuery, deleteCustomer } = useStore();
+  const { customers, rentals, customersLoading: loading, searchQuery, deleteCustomer, ensureCustomers } = useStore();
+
+  useEffect(() => {
+    ensureCustomers();
+  }, [ensureCustomers]);
   const [localSearch, setLocalSearch] = useState("");
-  const query = (localSearch || searchQuery || "").trim().toLowerCase();
+  const [debouncedLocalSearch, setDebouncedLocalSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 30;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedLocalSearch(localSearch), 200);
+    return () => clearTimeout(timer);
+  }, [localSearch]);
+
+  const deferredGlobalSearch = useDeferredValue(searchQuery);
+  const query = (debouncedLocalSearch || deferredGlobalSearch || "").trim().toLowerCase();
+
+  useEffect(() => {
+    setPage(1);
+  }, [query]);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -89,6 +107,9 @@ export default function CustomersPage() {
   }
 
   const customersWithLiveStats = useMemo(() => {
+    if (rentals.length === 0) {
+      return customers;
+    }
     return customers.map((c) => {
       const customerRentals = rentals.filter((r) => r.customerId === c.id);
       const liveTotalSpent = customerRentals.reduce(
@@ -103,27 +124,37 @@ export default function CustomersPage() {
     });
   }, [customers, rentals]);
 
-  const filteredCustomers = customersWithLiveStats.filter((c) => {
-    const searchable = [
-      c.id,
-      c.name,
-      c.email,
-      c.phone,
-      c.secondaryPhone,
-      c.tier,
-      String(c.totalSpent),
-      String(c.rentals),
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return !query || searchable.includes(query);
-  });
+  const filteredCustomers = useMemo(() => {
+    if (!query) return customersWithLiveStats;
+    return customersWithLiveStats.filter((c) => {
+      const searchable = [
+        c.id,
+        c.name,
+        c.email,
+        c.phone,
+        c.secondaryPhone,
+        c.tier,
+        String(c.totalSpent),
+        String(c.rentals),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return searchable.includes(query);
+    });
+  }, [customersWithLiveStats, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedCustomers = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredCustomers.slice(start, start + PAGE_SIZE);
+  }, [filteredCustomers, safePage]);
 
   const totalClients = customers.length;
-  const platinumCount = customers.filter((c) => c.tier === "Platinum").length;
-  const totalLifetimeSpent = customersWithLiveStats.reduce((sum, c) => sum + c.totalSpent, 0);
-  const activeRentersCount = customersWithLiveStats.filter((c) => c.rentals > 0).length;
+  const platinumCount = useMemo(() => customers.filter((c) => c.tier === "Platinum").length, [customers]);
+  const totalLifetimeSpent = useMemo(() => customersWithLiveStats.reduce((sum, c) => sum + c.totalSpent, 0), [customersWithLiveStats]);
+  const activeRentersCount = useMemo(() => customersWithLiveStats.filter((c) => c.rentals > 0).length, [customersWithLiveStats]);
 
   if (loading) {
     return (
@@ -252,7 +283,7 @@ export default function CustomersPage() {
                 </TableRow>
               )}
 
-              {filteredCustomers.map((c) => (
+              {paginatedCustomers.map((c) => (
                 <TableRow
                   key={c.id}
                   className="border-border hover:bg-secondary/30 transition-colors"
@@ -354,6 +385,37 @@ export default function CustomersPage() {
           </Table>
         </div>
       </Card>
+
+      {filteredCustomers.length > PAGE_SIZE && (
+        <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredCustomers.length)} of {filteredCustomers.length} clients
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <span className="px-2">
+              Page {safePage} of {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

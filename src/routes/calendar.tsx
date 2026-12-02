@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useDeferredValue, useEffect, useState, useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useStore } from "@/data/store";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,7 +50,11 @@ const useNavigate = () => {
 
 export default function CalendarPage() {
   const navigate = useNavigate();
-  const { rentals, getItem, getCustomer, searchQuery, updateRental, updateItem } = useStore();
+  const { rentals, getItem, getCustomer, searchQuery, updateRental, updateItem, ensureRentals } = useStore();
+
+  useEffect(() => {
+    ensureRentals();
+  }, [ensureRentals]);
   const [role, setRole] = useState("");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [viewBookingsOpen, setViewBookingsOpen] = useState(false);
@@ -82,14 +86,16 @@ export default function CalendarPage() {
   const MONTH = currentDate.getMonth();
   const MONTH_NAME = currentDate.toLocaleString("default", { month: "long", year: "numeric" });
 
-  const query = searchQuery.trim().toLowerCase();
-  const filteredRentals = rentals.filter((r) => {
+  const deferredSearch = useDeferredValue(searchQuery);
+  const query = deferredSearch.trim().toLowerCase();
+  const filteredRentals = useMemo(() => rentals.filter((r) => {
     const item = getItem(r.itemId);
     const customer = getCustomer(r.customerId);
     const targetDateStr = (r.deliveryDate || r.startDate || "").slice(0, 10);
 
     if (startDateFilter && targetDateStr < startDateFilter) return false;
     if (endDateFilter && targetDateStr > endDateFilter) return false;
+    if (!query) return true;
 
     const searchable = [
       r.id,
@@ -109,8 +115,8 @@ export default function CalendarPage() {
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
-    return !query || searchable.includes(query);
-  });
+    return searchable.includes(query);
+  }), [rentals, getItem, getCustomer, startDateFilter, endDateFilter, query]);
   // build a 5-week grid for April 2026
   const firstDay = new Date(YEAR, MONTH, 1);
   const startOffset = (firstDay.getDay() + 6) % 7; // Mon-start
@@ -223,58 +229,20 @@ export default function CalendarPage() {
     setRole(savedRole || "");
   }, []);
 
-  useEffect(() => {
-    console.info("[calendar] data loaded", {
-      rentals: rentals.length,
-      filteredRentals: filteredRentals.length,
-      month: MONTH_NAME,
-      searchQuery,
-      readyRentals: rentals.filter((r) => (r as any).remarkCompleted).length,
-    });
-  }, [rentals, filteredRentals.length, MONTH_NAME, searchQuery]);
-
-  useEffect(() => {
-    if (!selectedDate) return;
-    console.info("[calendar] selected date events", {
-      selectedDate,
-      events: selectedEvents.map((event) => ({
-        id: event.id,
-        billNo: event.billNo,
-        itemId: event.itemId,
-        customerId: event.customerId,
-        status: event.status,
-        remarkCompleted: (event as any).remarkCompleted,
-        remarkConfirmedBy: (event as any).remarkConfirmedBy,
-      })),
-    });
-  }, [selectedDate, rentals]);
-
-  const handleSelectDate = (date: string, eventsCount: number) => {
-    console.info("[calendar] date selected", { date, eventsCount });
+  const handleSelectDate = (date: string, _eventsCount: number) => {
     setSelectedDate(date);
   };
 
   const handleMarkReady = (rentalId: string, currentName: string) => {
-    console.info("[calendar] mark ready prompt opened", { rentalId, currentName });
     const name = window.prompt("Enter your name to confirm product is ready for delivery:", currentName);
     const trimmedName = name?.trim();
 
     if (!trimmedName) {
-      console.info("[calendar] mark ready cancelled", { rentalId });
       return;
     }
 
-    console.info("[calendar] mark ready request started", {
-      rentalId,
-      remarkConfirmedBy: trimmedName,
-    });
-
     updateRental(rentalId, { remarkCompleted: true, remarkConfirmedBy: trimmedName } as any)
-      .then((updatedRental) => {
-        console.info("[calendar] mark ready request succeeded", {
-          rentalId,
-          updatedRental,
-        });
+      .then(() => {
         toast.success("Marked as ready!");
       })
       .catch((error) => {
@@ -287,23 +255,15 @@ export default function CalendarPage() {
   };
 
   const handleMarkDryclean = (rentalId: string, currentName: string) => {
-    console.info("[calendar] mark dryclean prompt opened", { rentalId, currentName });
     const name = window.prompt("Enter your name to confirm dryclean is complete:", currentName);
     const trimmedName = name?.trim();
 
     if (!trimmedName) {
-      console.info("[calendar] mark dryclean cancelled", { rentalId });
       return;
     }
 
-    console.info("[calendar] mark dryclean request started", {
-      rentalId,
-      drycleanCompletedBy: trimmedName,
-    });
-
     updateRental(rentalId, { drycleanCompleted: true, drycleanCompletedBy: trimmedName } as any)
-      .then((updatedRental) => {
-        console.info("[calendar] mark dryclean request succeeded", { rentalId, updatedRental });
+      .then(() => {
         toast.success("Marked dryclean complete");
       })
       .catch((error) => {
@@ -313,12 +273,10 @@ export default function CalendarPage() {
   };
 
   const handleAdminConfirmDryclean = (rentalId: string, currentName: string) => {
-    console.info("[calendar] admin confirm dryclean prompt opened", { rentalId, currentName });
     const name = window.prompt("Enter your name to confirm dryclean and make item available:", currentName);
     const trimmedName = name?.trim();
 
     if (!trimmedName) {
-      console.info("[calendar] admin confirm dryclean cancelled", { rentalId });
       return;
     }
 
@@ -328,7 +286,6 @@ export default function CalendarPage() {
       drycleanAdminConfirmedAt: new Date().toISOString(),
     } as any)
       .then(async (updatedRental) => {
-        console.info("[calendar] admin confirm dryclean succeeded", { rentalId, updatedRental });
         try {
           const itemObj = (updatedRental as any).item;
           const itemId = itemObj?.customId || itemObj?.id || (updatedRental as any).itemId;
@@ -350,12 +307,10 @@ export default function CalendarPage() {
   };
 
   const handleAdminReconfirm = (rentalId: string, currentName: string) => {
-    console.info("[calendar] admin reconfirm prompt opened", { rentalId, currentName });
     const name = window.prompt("Enter your name to reconfirm this product is ready:", currentName);
     const trimmedName = name?.trim();
 
     if (!trimmedName) {
-      console.info("[calendar] admin reconfirm cancelled", { rentalId });
       return;
     }
 
@@ -365,10 +320,6 @@ export default function CalendarPage() {
       adminReconfirmedAt: new Date().toISOString(),
     } as any)
       .then(async (updatedRental) => {
-        console.info("[calendar] admin reconfirm succeeded", {
-          rentalId,
-          updatedRental,
-        });
 
         // After admin reconfirmation, mark the underlying item as available (ready for rent).
         try {

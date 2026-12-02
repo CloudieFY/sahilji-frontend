@@ -98,7 +98,7 @@ export function NewRentalDialog({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { items, customers, rentals, addRental } = useStore();
+  const { items, customers, rentals, addRental, ensureItems, ensureCustomers, ensureRentals } = useStore();
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = open !== undefined;
   const isOpen = isControlled ? open : internalOpen;
@@ -155,9 +155,11 @@ export function NewRentalDialog({
 
   useEffect(() => {
     if (isOpen) {
-      console.log("[NewRentalDialog] Dialog opened. Initial form state:", form);
+      ensureItems({ images: false });
+      ensureCustomers();
+      ensureRentals();
     }
-  }, [isOpen]);
+  }, [isOpen, ensureItems, ensureCustomers, ensureRentals]);
 
   function getOverlappingBooking(item: any, deliveryDate?: string, returnDate?: string) {
     if (!item) return null;

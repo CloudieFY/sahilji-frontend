@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useStore } from "@/data/store";
 import { formatCurrencyINR } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,13 @@ function daysBetween(start: string, end: string) {
 }
 
 export function DuesPage() {
-  const { rentals, items, customers, searchQuery } = useStore();
+  const { rentals, items, customers, searchQuery, ensureRentals, ensureItems, ensureCustomers } = useStore();
+
+  useEffect(() => {
+    ensureRentals();
+    ensureItems({ images: false });
+    ensureCustomers();
+  }, [ensureRentals, ensureItems, ensureCustomers]);
 
   const duesList = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();

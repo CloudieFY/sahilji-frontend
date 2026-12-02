@@ -10,8 +10,6 @@ const API_ROOT =
 
 const API_BASE = `${API_ROOT.replace(/\/$/, '')}/api`;
 
-console.info('[api] API root:', API_ROOT);
-
 export interface Item {
   _id: string;
   id: string;
@@ -115,8 +113,10 @@ export interface User {
   token?: string;
 }
 
+const inFlightGets = new Map<string, Promise<any>>();
+
 async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
-  const method = options?.method || 'GET';
+  const method = (options?.method || 'GET').toUpperCase();
   
   // React Native doesn't support localStorage synchronously.
   // In web mode, use stored user role as the auth header when available.
@@ -158,55 +158,67 @@ async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
       logBody = `[raw body ${options.body.length} chars]`;
     }
   }
-  console.info(`[api] ${method} ${url}`, {
-    ...(logBody ? { body: logBody } : {}),
-    role: safeRole || '(missing)',
-  });
+  const executeFetch = async (): Promise<T> => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: {
+          ...(options?.headers || {}),
+          ...(safeRole ? { 'x-user-role': safeRole } : {}),
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+      });
+    } catch (error) {
+      console.error(`[api] Network error for ${method} ${url}`, error);
+      console.error(
+        `[api] Make sure backend is running on ${API_ROOT}. Try opening ${API_ROOT.replace(/\/$/, '')}/health in the browser.`,
+      );
+      throw error;
+    }
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      ...options,
-      headers: {
-        ...(options?.headers || {}),
-        ...(safeRole ? { 'x-user-role': safeRole } : {}),
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      // If the backend returns non-JSON (common for 503/500 proxies, etc.)
+      const text = await response.text().catch(() => '');
+      data = text;
+    }
+
+    if (!response.ok) {
+      const message =
+        data && typeof data === 'object' && 'error' in data
+          ? String(data.error)
+          : typeof data === 'string' && data.trim().length > 0
+            ? data
+            : `Request failed with status ${response.status}`;
+      throw new Error(message);
+    }
+
+    return data as T;
+  };
+
+  if (method === 'GET' && !options?.signal) {
+    const dedupKey = `${safeRole || ''}|${authToken || ''}|${url}`;
+    const existing = inFlightGets.get(dedupKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+    const promise = executeFetch().finally(() => {
+      inFlightGets.delete(dedupKey);
     });
-  } catch (error) {
-    console.error(`[api] Network error for ${method} ${url}`, error);
-    console.error(
-      `[api] Make sure backend is running on ${API_ROOT}. Try opening ${API_ROOT.replace(/\/$/, '')}/health in the browser.`,
-    );
-    throw error;
+    inFlightGets.set(dedupKey, promise);
+    return promise;
   }
 
-  let data: any = null;
-  try {
-    data = await response.json();
-  } catch {
-    // If the backend returns non-JSON (common for 503/500 proxies, etc.)
-    const text = await response.text().catch(() => '');
-    data = text;
-  }
-
-  console.info(`[api] ${method} ${url} -> ${response.status}`, data);
-
-  if (!response.ok) {
-    const message =
-      data && typeof data === 'object' && 'error' in data
-        ? String(data.error)
-        : typeof data === 'string' && data.trim().length > 0
-          ? data
-          : `Request failed with status ${response.status}`;
-    throw new Error(message);
-  }
-
-  return data as T;
+  return executeFetch();
 }
 
 // Items API
 export const itemsApi = {
+  getMeta: () => apiRequest<Item[]>(`${API_BASE}/items`),
+  getImages: () => apiRequest<Array<{ customId: string; image: string }>>(`${API_BASE}/items/images`),
   getAll: async () => {
     const [items, imageMap] = await Promise.all([
       apiRequest<Item[]>(`${API_BASE}/items`),

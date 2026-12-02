@@ -83,7 +83,13 @@ export default function DashboardPage() {
     return null;
   }
 
-  const { items, customers, rentals, loading, getItem, getCustomer, setSearchQuery } = useStore();
+  const { items, customers, rentals, loading, getItem, getCustomer, setSearchQuery, ensureRentals, ensureItems, ensureCustomers } = useStore();
+
+  useEffect(() => {
+    ensureRentals();
+    ensureItems({ images: true });
+    ensureCustomers();
+  }, [ensureRentals, ensureItems, ensureCustomers]);
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const now = new Date();

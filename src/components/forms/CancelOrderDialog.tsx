@@ -58,9 +58,9 @@ export function CancelOrderDialog({
 
   const { rentals, getItem, getCustomer, cancelRental } = useStore();
 
-  // Find all sibling pieces if this is a multi-item bill
+  // Find all sibling pieces if this is a multi-item bill (only when dialog is open)
   const relatedRentals =
-    rental.billNo && rental.billNo.trim() !== ""
+    open && rental.billNo && rental.billNo.trim() !== ""
       ? rentals.filter((r) => r.billNo === rental.billNo)
       : [rental];
 

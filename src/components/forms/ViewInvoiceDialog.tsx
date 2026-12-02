@@ -53,21 +53,25 @@ export function ViewInvoiceDialog({
   const paymentInputRef = useRef<HTMLInputElement>(null);
 
   const relatedRentals = useMemo(() => {
+    if (!open) return [rental];
     if (rental.billNo) {
       return rentals.filter((r) => r.billNo === rental.billNo);
     }
     return [rental];
-  }, [rentals, rental.billNo, rental.id]);
+  }, [open, rentals, rental]);
 
   const mainBillRental = useMemo(() => {
+    if (!open) return rental;
     return (getBillRepresentative(relatedRentals as any) ?? rental) as typeof rental;
-  }, [relatedRentals, rental]);
+  }, [open, relatedRentals, rental]);
 
   const customer = useMemo(() => {
+    if (!open) return undefined;
     return getCustomer(mainBillRental.customerId || rental.customerId);
-  }, [getCustomer, mainBillRental, rental]);
+  }, [open, getCustomer, mainBillRental, rental]);
 
   const piecesData = useMemo(() => {
+    if (!open) return [];
     return relatedRentals.map((r) => {
       const rItem = getItem(r.itemId);
       const isCancelled = r.status === "cancelled";
@@ -105,7 +109,7 @@ export function ViewInvoiceDialog({
         rEndTimePeriod,
       };
     });
-  }, [relatedRentals, getItem]);
+  }, [open, relatedRentals, getItem]);
 
   const aggSubtotal = piecesData.reduce((sum, p) => sum + p.rSubtotal, 0);
   const aggCancellationCharges = piecesData.reduce((sum, p) => sum + (p.isCancelled ? p.rCancellationCharge : 0), 0);

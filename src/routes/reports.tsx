@@ -51,7 +51,13 @@ export default function ReportsPage() {
     }
   }, []);
 
-  const { rentals, items, customers, loading } = useStore();
+  const { rentals, items, customers, loading, ensureRentals, ensureItems, ensureCustomers } = useStore();
+
+  useEffect(() => {
+    ensureRentals();
+    ensureItems({ images: false });
+    ensureCustomers();
+  }, [ensureRentals, ensureItems, ensureCustomers]);
   // Default to daily for all users (works for both admin and reception)
   const [reportType, setReportType] = useState<"daily" | "monthly" | "items" | "staff">("daily");
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));

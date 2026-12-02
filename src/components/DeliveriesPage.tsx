@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useStore } from "@/data/store";
 import { formatCurrencyINR, getBillRepresentative } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,6 @@ function formatDate(dateStr: string) {
 }
 
 function getBillDueAmount(rental: any, allRentals: any[]) {
-  console.log('[DeliveriesPage] getBillDueAmount called for rental:', rental.id);
   const relatedRentals = rental.billNo ? allRentals.filter((r) => r.billNo === rental.billNo) : [rental];
 
   if (relatedRentals.length > 0 && relatedRentals.every((r) => r.status === "cancelled")) {
@@ -50,12 +49,16 @@ function getBillDueAmount(rental: any, allRentals: any[]) {
 
   const finalBillAmount = aggPiecesTotal + aggSecurity - aggDiscount;
   const dueAmount = Math.max(0, finalBillAmount - aggPaid);
-  console.log('[DeliveriesPage] getBillDueAmount calculated:', { rentalId: rental.id, aggPiecesTotal, aggSecurity, aggDiscount, aggPaid, finalBillAmount, dueAmount });
   return dueAmount;
 }
 
 export function DeliveriesPage() {
-  const { rentals, items, customers, updateRental } = useStore();
+  const { rentals, getItem, getCustomer, updateRental, searchQuery, ensureRentals } = useStore();
+  const deferredGlobalSearch = useDeferredValue(searchQuery);
+
+  useEffect(() => {
+    ensureRentals();
+  }, [ensureRentals]);
   const storedRole = typeof window !== 'undefined' ? localStorage.getItem("user_role")?.trim().toLowerCase() || "" : "";
   const [role, setRole] = useState(storedRole);
   const [selectedDate, setSelectedDate] = useState(() => today());
@@ -72,8 +75,7 @@ export function DeliveriesPage() {
   }, [role]);
 
   const deliveriesList = useMemo(() => {
-    console.log('[DeliveriesPage] Computing deliveriesList...');
-    const query = localSearch.trim().toLowerCase();
+    const query = (localSearch || deferredGlobalSearch || "").trim().toLowerCase();
     const targetStr = selectedDate.slice(0, 10);
     return rentals
       .filter((r) => {
@@ -97,8 +99,8 @@ export function DeliveriesPage() {
         return fallsWithin || isPendingAction;
       })
       .map((rental) => {
-        const item = items.find((i) => i.id === rental.itemId);
-        const customer = customers.find((c) => c.id === rental.customerId);
+        const item = getItem(rental.itemId);
+        const customer = getCustomer(rental.customerId);
         return { ...rental, customer, item };
       })
       .filter((r) => {
@@ -113,7 +115,7 @@ export function DeliveriesPage() {
         ].filter(Boolean).join(" ").toLowerCase();
         return searchable.includes(query);
       });
-  }, [rentals, items, customers, selectedDate, statusFilter, localSearch]);
+  }, [rentals, getItem, getCustomer, selectedDate, statusFilter, localSearch, deferredGlobalSearch]);
 
   function buildStatusPayload(newStatus: string) {
     const payload: any = { status: newStatus };

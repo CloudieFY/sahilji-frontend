@@ -1,8 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -27,8 +29,14 @@ interface StoreState {
   customers: Customer[];
   rentals: Rental[];
   loading: boolean;
+  itemsLoading: boolean;
+  customersLoading: boolean;
+  rentalsLoading: boolean;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+  ensureItems: (options?: { images?: boolean; force?: boolean }) => Promise<void>;
+  ensureCustomers: (options?: { force?: boolean }) => Promise<void>;
+  ensureRentals: (options?: { force?: boolean }) => Promise<void>;
   addItem: (item: Omit<Item, "_id" | "id" | "customId" | "timesRented" | "createdAt" | "updatedAt">) => Promise<Item>;
   uploadExcel: (file: File) => Promise<{ message: string; items: { id: string; name: string }[]; errors?: string[] }>;
   deleteItem: (id: string) => Promise<void>;
@@ -62,7 +70,6 @@ interface StoreState {
   getCustomer: (id: string) => Customer | undefined;
   refreshData: () => Promise<void>;
 }
-
 
 const StoreContext = createContext<StoreState | null>(null);
 
@@ -126,154 +133,357 @@ function transformRental(rental: any): Rental {
   };
 }
 
+function getAuthSignature(): string {
+  if (typeof window === "undefined" || !window.localStorage) return "";
+  const role = (localStorage.getItem("user_role") || "").trim().toLowerCase();
+  if (!role) return "";
+  const name = (localStorage.getItem("user_name") || "").trim();
+  const token = (localStorage.getItem("auth_token") || "").trim();
+  return `${role}|${name}|${token}`;
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Item[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [customersLoading, setCustomersLoading] = useState(false);
+  const [rentalsLoading, setRentalsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const refreshData = async () => {
-    console.info("[store] refreshData started");
-    try {
-      console.info("[store] fetching items, customers, and rentals");
-      const [itemsData, customersData, rentalsData] = await Promise.all([
-        itemsApi.getAll(),
-        customersApi.getAll(),
-        rentalsApi.getAll(),
-      ]);
-      console.info("[store] fetch complete", {
-        items: itemsData.length,
-        customers: customersData.length,
-        rentals: rentalsData.length,
-      });
-      setItems(itemsData.map(transformItem));
-      setCustomers(customersData.map(transformCustomer));
-      setRentals(rentalsData.map(transformRental));
-      console.info("[store] state updated from backend data");
-    } catch (error) {
-      console.error('[store] Failed to fetch data:', error);
-    } finally {
-      setLoading(false);
-      console.info("[store] loading=false");
+  const authSigRef = useRef<string>(getAuthSignature());
+  const imagesCacheRef = useRef<Map<string, string>>(new Map());
+
+  const itemsLoadedRef = useRef(false);
+  const itemsImagesLoadedRef = useRef(false);
+  const customersLoadedRef = useRef(false);
+  const rentalsLoadedRef = useRef(false);
+
+  const itemsInFlightRef = useRef<Promise<void> | null>(null);
+  const itemsQueuedRef = useRef<{ images: boolean } | null>(null);
+
+  const customersInFlightRef = useRef<Promise<void> | null>(null);
+  const customersQueuedRef = useRef(false);
+
+  const rentalsInFlightRef = useRef<Promise<void> | null>(null);
+  const rentalsQueuedRef = useRef(false);
+
+  const resetAllState = useCallback(() => {
+    itemsLoadedRef.current = false;
+    itemsImagesLoadedRef.current = false;
+    customersLoadedRef.current = false;
+    rentalsLoadedRef.current = false;
+    itemsQueuedRef.current = null;
+    customersQueuedRef.current = false;
+    rentalsQueuedRef.current = false;
+    imagesCacheRef.current = new Map();
+    setItems([]);
+    setCustomers([]);
+    setRentals([]);
+    setSearchQuery("");
+    setItemsLoading(false);
+    setCustomersLoading(false);
+    setRentalsLoading(false);
+  }, []);
+
+  const syncAuthSignature = useCallback(() => {
+    const sig = getAuthSignature();
+    if (sig !== authSigRef.current) {
+      authSigRef.current = sig;
+      resetAllState();
     }
-  };
+    return sig;
+  }, [resetAllState]);
 
   useEffect(() => {
-    refreshData();
+    syncAuthSignature();
+    window.addEventListener("popstate", syncAuthSignature);
+    window.addEventListener("storage", syncAuthSignature);
+    return () => {
+      window.removeEventListener("popstate", syncAuthSignature);
+      window.removeEventListener("storage", syncAuthSignature);
+    };
+  }, [syncAuthSignature]);
+
+  const ensureItems = useCallback(async (options?: { images?: boolean; force?: boolean }) => {
+    const needImages = Boolean(options?.images);
+    const force = Boolean(options?.force);
+    const sigAtStart = syncAuthSignature();
+    if (!sigAtStart) return;
+
+    if (!force) {
+      if (needImages && itemsLoadedRef.current && itemsImagesLoadedRef.current) return;
+      if (!needImages && itemsLoadedRef.current) return;
+    }
+
+    if (itemsInFlightRef.current) {
+      if (force || (needImages && !itemsImagesLoadedRef.current)) {
+        const prev = itemsQueuedRef.current;
+        itemsQueuedRef.current = { images: Boolean(prev?.images || needImages) };
+      }
+      return itemsInFlightRef.current;
+    }
+
+    const run = (async () => {
+      let nextNeedImages = needImages;
+      let nextForce = force;
+      try {
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+          itemsQueuedRef.current = null;
+          const activeSig = getAuthSignature();
+          if (!activeSig) break;
+
+          setItemsLoading(true);
+          if (nextNeedImages && itemsLoadedRef.current && !nextForce && !itemsImagesLoadedRef.current) {
+            const imageMap = await itemsApi.getImages();
+            if (getAuthSignature() !== activeSig) break;
+            for (const entry of imageMap) {
+              imagesCacheRef.current.set(String(entry.customId), entry.image);
+            }
+            itemsImagesLoadedRef.current = true;
+            setItems((prev) =>
+              prev.map((item) => {
+                const img = imagesCacheRef.current.get(item.id);
+                return img ? { ...item, image: img } : item;
+              }),
+            );
+          } else if (nextNeedImages) {
+            const itemsData = await itemsApi.getAll();
+            if (getAuthSignature() !== activeSig) break;
+            for (const it of itemsData) {
+              if (it.image) imagesCacheRef.current.set(String(it.customId), it.image);
+            }
+            itemsLoadedRef.current = true;
+            itemsImagesLoadedRef.current = true;
+            setItems(itemsData.map(transformItem));
+          } else {
+            const itemsData = await itemsApi.getMeta();
+            if (getAuthSignature() !== activeSig) break;
+            itemsLoadedRef.current = true;
+            setItems(
+              itemsData.map((it) =>
+                transformItem({
+                  ...it,
+                  image: imagesCacheRef.current.get(String(it.customId)) || it.image || "",
+                }),
+              ),
+            );
+          }
+
+          const queued = itemsQueuedRef.current as { images: boolean } | null;
+          if (!queued) break;
+          nextNeedImages = queued.images;
+          nextForce = true;
+        }
+      } catch (error) {
+        console.error("[store] Failed to fetch items:", error);
+      } finally {
+        itemsQueuedRef.current = null;
+        setItemsLoading(false);
+        itemsInFlightRef.current = null;
+      }
+    })();
+
+    itemsInFlightRef.current = run;
+    return run;
+  }, [syncAuthSignature]);
+
+  const ensureCustomers = useCallback(async (options?: { force?: boolean }) => {
+    const force = Boolean(options?.force);
+    const sigAtStart = syncAuthSignature();
+    if (!sigAtStart) return;
+
+    if (!force && customersLoadedRef.current) return;
+
+    if (customersInFlightRef.current) {
+      if (force) customersQueuedRef.current = true;
+      return customersInFlightRef.current;
+    }
+
+    const run = (async () => {
+      try {
+        do {
+          customersQueuedRef.current = false;
+          const activeSig = getAuthSignature();
+          if (!activeSig) break;
+          setCustomersLoading(true);
+          const customersData = await customersApi.getAll();
+          if (getAuthSignature() !== activeSig) break;
+          customersLoadedRef.current = true;
+          setCustomers(customersData.map(transformCustomer));
+        } while (customersQueuedRef.current);
+      } catch (error) {
+        console.error("[store] Failed to fetch customers:", error);
+      } finally {
+        customersQueuedRef.current = false;
+        setCustomersLoading(false);
+        customersInFlightRef.current = null;
+      }
+    })();
+
+    customersInFlightRef.current = run;
+    return run;
+  }, [syncAuthSignature]);
+
+  const ensureRentals = useCallback(async (options?: { force?: boolean }) => {
+    const force = Boolean(options?.force);
+    const sigAtStart = syncAuthSignature();
+    if (!sigAtStart) return;
+
+    if (!force && rentalsLoadedRef.current) return;
+
+    if (rentalsInFlightRef.current) {
+      if (force) rentalsQueuedRef.current = true;
+      return rentalsInFlightRef.current;
+    }
+
+    const run = (async () => {
+      try {
+        do {
+          rentalsQueuedRef.current = false;
+          const activeSig = getAuthSignature();
+          if (!activeSig) break;
+          setRentalsLoading(true);
+          const rentalsData = await rentalsApi.getAll();
+          if (getAuthSignature() !== activeSig) break;
+          rentalsLoadedRef.current = true;
+          setRentals(rentalsData.map(transformRental));
+        } while (rentalsQueuedRef.current);
+      } catch (error) {
+        console.error("[store] Failed to fetch rentals:", error);
+      } finally {
+        rentalsQueuedRef.current = false;
+        setRentalsLoading(false);
+        rentalsInFlightRef.current = null;
+      }
+    })();
+
+    rentalsInFlightRef.current = run;
+    return run;
+  }, [syncAuthSignature]);
+
+  const refreshData = useCallback(async () => {
+    await Promise.all([
+      ensureItems({ images: itemsImagesLoadedRef.current, force: true }),
+      ensureCustomers({ force: true }),
+      ensureRentals({ force: true }),
+    ]);
+  }, [ensureItems, ensureCustomers, ensureRentals]);
+
+  const itemsById = useMemo(() => {
+    const map = new Map<string, Item>();
+    for (const r of rentals) {
+      const raw = (r as any)?.item;
+      if (raw && typeof raw === "object" && raw.customId && !map.has(raw.customId)) {
+        map.set(raw.customId, transformItem({ ...raw, image: imagesCacheRef.current.get(raw.customId) || raw.image || "" }));
+      }
+    }
+    for (const item of items) map.set(item.id, item);
+    return map;
+  }, [items, rentals]);
+
+  const customersById = useMemo(() => {
+    const map = new Map<string, Customer>();
+    for (const r of rentals) {
+      const raw = (r as any)?.customer;
+      if (raw && typeof raw === "object" && raw.customId && !map.has(raw.customId)) {
+        map.set(raw.customId, transformCustomer(raw));
+      }
+    }
+    for (const customer of customers) map.set(customer.id, customer);
+    return map;
+  }, [customers, rentals]);
+
+  const getItem = useCallback((id: string) => itemsById.get(id), [itemsById]);
+  const getCustomer = useCallback((id: string) => customersById.get(id), [customersById]);
+  const handleSetSearchQuery = useCallback((query: string) => {
+    setSearchQuery(query);
   }, []);
+
+  const loading = itemsLoading || customersLoading || rentalsLoading;
 
   const value = useMemo<StoreState>(
     () => ({
-
       items,
       customers,
       rentals,
       loading,
+      itemsLoading,
+      customersLoading,
+      rentalsLoading,
       searchQuery,
-      setSearchQuery: (query) => {
-        console.info("[store] searchQuery updated", { query });
-        setSearchQuery(query);
-      },
+      setSearchQuery: handleSetSearchQuery,
+      ensureItems,
+      ensureCustomers,
+      ensureRentals,
       addItem: async (data) => {
-        console.info("[store] addItem started", {
-          name: data.name,
-          category: data.category,
-          hasImage: Boolean(data.image),
-          imageLength: data.image?.length ?? 0,
-        });
         const newItem = await itemsApi.create(data);
-        console.info("[store] addItem backend response", newItem);
         const transformed = transformItem(newItem);
+        if (newItem.image) imagesCacheRef.current.set(transformed.id, newItem.image);
         setItems((prev) => [transformed, ...prev]);
-        console.info("[store] addItem state updated", transformed);
         return transformed;
       },
       uploadExcel: async (file) => {
-        console.info("[store] uploadExcel started", { fileName: file.name, fileSize: file.size });
         const result = await itemsApi.uploadExcel(file);
-        console.info("[store] uploadExcel backend response", result);
-        // Refresh items after upload
-        await refreshData();
-        console.info("[store] uploadExcel data refreshed");
+        await ensureItems({ images: true, force: true });
         return result;
       },
       deleteItem: async (id) => {
-        console.info("[store] deleteItem started", { id });
         await itemsApi.delete(id);
-        console.info("[store] deleteItem backend success", { id });
+        imagesCacheRef.current.delete(id);
         setItems((prev) => prev.filter((item) => item.id !== id));
         setRentals((prev) => prev.filter((rental) => rental.itemId !== id));
-        console.info("[store] deleteItem state updated", { id });
       },
       deleteCustomer: async (id) => {
-        console.info("[store] deleteCustomer started", { id });
         await customersApi.delete(id);
-        console.info("[store] deleteCustomer backend success", { id });
         setCustomers((prev) => prev.filter((customer) => customer.id !== id));
-        // Local removal already reflects the delete; reconcile any secondary
-        // effects (e.g. related aggregates) in the background instead of making
-        // the caller wait on a full items+customers+rentals refetch.
-        refreshData().catch((err) => console.error("[store] background refresh after deleteCustomer failed", err));
-        console.info("[store] deleteCustomer local state updated; background refresh queued", { id });
       },
       addCustomer: async (data) => {
-        console.info("[store] addCustomer started", data);
         const newCustomer = await customersApi.create(data);
-        console.info("[store] addCustomer backend response", newCustomer);
         const transformed = transformCustomer(newCustomer);
         setCustomers((prev) => [transformed, ...prev]);
-        console.info("[store] addCustomer state updated", transformed);
         return transformed;
       },
       updateCustomer: async (id, data) => {
-        console.info("[store] updateCustomer started", { id, dataKeys: Object.keys(data || {}) });
         const updated = await customersApi.update(id, data);
-        console.info("[store] updateCustomer backend response", updated);
         const transformed = transformCustomer(updated);
         setCustomers((prev) => prev.map((c) => (c.id === id ? transformed : c)));
         return transformed;
       },
       addRental: async (data) => {
-        console.info("[store] addRental started", data);
         const newRental = await rentalsApi.create(data);
-        console.info("[store] addRental backend response", newRental);
         const transformed = transformRental(newRental);
-        // The backend only returns the FIRST piece of a multi-item bill as a
-        // representative - sibling pieces and updated item stock aren't in this
-        // response, so a full refresh is still needed for correctness. Show the
-        // representative immediately and reconcile the rest (siblings, item
-        // status) in the background instead of making the caller wait on a full
-        // items+customers+rentals refetch before the dialog can close.
         setRentals((prev) => [transformed, ...prev]);
-        refreshData().catch((err) => console.error("[store] background refresh after addRental failed", err));
-        console.info("[store] addRental optimistic state updated; background refresh queued", transformed);
+        Promise.all([
+          ensureRentals({ force: true }),
+          ensureItems({ images: false, force: true }),
+          ensureCustomers({ force: true }),
+        ]).catch((err) => console.error("[store] background refresh after addRental failed", err));
         return transformed;
       },
       deleteRental: async (id, billNo) => {
-        console.info("[store] deleteRental started", { id, billNo });
         await rentalsApi.delete(id, billNo);
-        console.info("[store] deleteRental backend success", { id, billNo });
-        // Always remove only the single deleted rental by id from local state
-        setRentals((prev) => prev.filter((rental) => rental.id !== id));
-        // Deleting a rental also frees up item stock and adjusts customer totals on
-        // the backend; reconcile those in the background so the delete itself
-        // resolves instantly instead of blocking on a full refetch.
-        refreshData().catch((err) => console.error("[store] background refresh after deleteRental failed", err));
-        console.info("[store] deleteRental local state updated; background refresh queued", { id, billNo });
+        setRentals((prev) =>
+          billNo
+            ? prev.filter((rental) => rental.billNo !== billNo && rental.id !== id)
+            : prev.filter((rental) => rental.id !== id),
+        );
+        Promise.all([
+          ensureRentals({ force: true }),
+          ensureItems({ images: false, force: true }),
+          ensureCustomers({ force: true }),
+        ]).catch((err) => console.error("[store] background refresh after deleteRental failed", err));
       },
       updateItem: async (id, data) => {
-        console.info("[store] updateItem started", { id, dataKeys: Object.keys(data || {}) });
         const updated = await itemsApi.update(id, data);
-        console.info("[store] updateItem backend response", updated);
         const transformed = transformItem(updated);
+        if (updated.image) imagesCacheRef.current.set(transformed.id, updated.image);
         setItems((prev) => prev.map((i) => (i.id === transformed.id ? transformed : i)));
         return transformed;
       },
       updateRental: async (id, data) => {
-        console.info("[store] updateRental started", { id, dataKeys: Object.keys(data || {}) });
         const updated = await rentalsApi.update(id, data);
-        console.info("[store] updateRental backend response", updated);
         const transformed = transformRental(updated);
         setRentals((prev) => {
           const idx = prev.findIndex((r) => r.id === transformed.id);
@@ -282,27 +492,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           next[idx] = transformed;
           return next;
         });
-        // The backend returns the rental with its item populated - use it to keep
-        // item availability status in sync without a separate items refetch.
         const rawItem = (updated as any)?.item;
         if (rawItem && typeof rawItem === "object" && rawItem.customId) {
-          const transformedItem = transformItem(rawItem);
-          setItems((prev) => prev.map((i) => (i.id === transformedItem.id ? transformedItem : i)));
+          setItems((prev) =>
+            prev.map((i) => {
+              if (i.id !== rawItem.customId) return i;
+              const preservedImage = rawItem.image || i.image;
+              return transformItem({ ...i, ...rawItem, image: preservedImage });
+            }),
+          );
         }
         return transformed;
       },
       cancelRental: async (id, data) => {
-        console.info("[store] cancelRental started", { id, data });
         const res = await rentalsApi.cancel(id, data);
-        console.info("[store] cancelRental backend success", res);
-        await refreshData();
+        await Promise.all([
+          ensureRentals({ force: true }),
+          ensureItems({ images: false, force: true }),
+          ensureCustomers({ force: true }),
+        ]);
         return res;
       },
-      getItem: (id) => items.find((i) => i.id === id),
-      getCustomer: (id) => customers.find((c) => c.id === id),
+      getItem,
+      getCustomer,
       refreshData,
     }),
-    [items, customers, rentals, loading, searchQuery],
+    [
+      items,
+      customers,
+      rentals,
+      loading,
+      itemsLoading,
+      customersLoading,
+      rentalsLoading,
+      searchQuery,
+      handleSetSearchQuery,
+      ensureItems,
+      ensureCustomers,
+      ensureRentals,
+      getItem,
+      getCustomer,
+      refreshData,
+    ],
   );
 
   return (

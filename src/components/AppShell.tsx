@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "../App";
 import {
   LayoutDashboard,
@@ -25,7 +25,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { NewRentalDialog } from "@/components/forms/NewRentalDialog";
 import { AddPieceDialog } from "@/components/forms/AddPieceDialog";
 import { useStore } from "@/data/store";
-import brandLogo from "@/assets/logo.png";
+const brandLogo = "/logo-sm.png";
 
 const DEFAULT_CATEGORIES = {
   MENS: "Mens",
@@ -137,31 +137,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [role, setRole] = useState("");
   const [userName, setUserName] = useState("");
+  const [searchInput, setSearchInput] = useState(searchQuery);
+
+  useEffect(() => {
+    setSearchInput(searchQuery);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (searchInput !== searchQuery) {
+        setSearchQuery(searchInput);
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery, setSearchQuery]);
 
   const todayStr = new Date().toISOString().slice(0, 10);
-  const todaysFittings = rentals?.filter((r) => {
-    const isDelivery = (r.deliveryDate || r.startDate || "").slice(0, 10) === todayStr;
-    const isReturn = (r.endDate || "").slice(0, 10) === todayStr;
-    return isDelivery || isReturn;
-  }).length || 0;
+  const todaysFittings = useMemo(() => {
+    return rentals?.filter((r) => {
+      const isDelivery = (r.deliveryDate || r.startDate || "").slice(0, 10) === todayStr;
+      const isReturn = (r.endDate || "").slice(0, 10) === todayStr;
+      return isDelivery || isReturn;
+    }).length || 0;
+  }, [rentals, todayStr]);
 
-  const hasOverdue = rentals?.some((r) => {
-    if (r.status === "overdue") return true;
-    if (r.status === "active") {
-      const endStr = (r.endDate || "").slice(0, 10);
-      return endStr && endStr < todayStr;
-    }
-    return false;
-  });
+  const hasOverdue = useMemo(() => {
+    return rentals?.some((r) => {
+      if (r.status === "overdue") return true;
+      if (r.status === "active") {
+        const endStr = (r.endDate || "").slice(0, 10);
+        return endStr && endStr < todayStr;
+      }
+      return false;
+    });
+  }, [rentals, todayStr]);
 
-  const itemCategories = Array.from(
+  const itemCategories = useMemo(() => Array.from(
     new Set([
       ...Object.values(DEFAULT_CATEGORIES),
       ...items.map((i: any) => i.category).filter(Boolean),
     ]),
-  );
+  ), [items]);
 
-  const dynamicSubcategoryByCategory = items.reduce(
+  const dynamicSubcategoryByCategory = useMemo(() => items.reduce(
     (acc: Record<string, string[]>, item: any) => {
       if (!item.category || !item.subcategory) return acc;
       const current = acc[item.category] || [
@@ -176,7 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     {
       ...DEFAULT_SUBCATEGORY_BY_CATEGORY,
     } as Record<string, string[]>,
-  );
+  ), [items]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -195,8 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   function handleSearchChange(value: string) {
-    console.info("[AppShell] search changed", { value });
-    setSearchQuery(value);
+    setSearchInput(value);
   }
 
   function handleLogout() {
@@ -276,7 +293,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search gowns, rentals, clients..."
-                value={searchQuery}
+                value={searchInput}
                 onChange={(event) => handleSearchChange(event.currentTarget.value)}
                 className="border-border bg-secondary/50 pl-9 focus-visible:ring-gold/40"
               />
@@ -361,7 +378,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Input
                   autoFocus
                   placeholder="Search..."
-                  value={searchQuery}
+                  value={searchInput}
                   onChange={(event) => handleSearchChange(event.target.value)}
                   className="border-border bg-secondary/50 pl-9 focus-visible:ring-gold/40"
                 />

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useStore } from "@/data/store";
 import { CalendarDays, Search, Calendar, CheckCircle2, XCircle } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -58,7 +58,14 @@ function getRentalBoundary(value: string, boundary: "start" | "end") {
 }
 
 export function AvailabilityPage() {
-  const { items, rentals, customers } = useStore();
+  const { items, rentals, customers, searchQuery, ensureItems, ensureRentals, ensureCustomers } = useStore();
+  const deferredGlobalSearch = useDeferredValue(searchQuery);
+
+  useEffect(() => {
+    ensureItems({ images: true });
+    ensureRentals();
+    ensureCustomers();
+  }, [ensureItems, ensureRentals, ensureCustomers]);
   const [search, setSearch] = useState("");
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -66,7 +73,7 @@ export function AvailabilityPage() {
   const [endTime, setEndTime] = useState(END_OF_DAY);
 
   const availabilityData = useMemo(() => {
-    const query = search.toLowerCase();
+    const query = (search || deferredGlobalSearch || "").trim().toLowerCase();
     const rawStart = toLocalDateTime(startDate, startTime);
     const rawEnd = toLocalDateTime(endDate, endTime);
     const targetStart = rawStart <= rawEnd ? rawStart : rawEnd;
@@ -110,7 +117,7 @@ export function AvailabilityPage() {
           nextAvailable
         };
       });
-  }, [items, rentals, search, startDate, startTime, endDate, endTime]);
+  }, [items, rentals, search, deferredGlobalSearch, startDate, startTime, endDate, endTime]);
 
   const rawStart = toLocalDateTime(startDate, startTime);
   const rawEnd = toLocalDateTime(endDate, endTime);
