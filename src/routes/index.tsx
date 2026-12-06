@@ -141,16 +141,26 @@ export default function DashboardPage() {
       }
     });
 
-    const uniqueBills = new Set<string>();
-    rentals.forEach((r) => {
-      if (r.billNo && !uniqueBills.has(r.billNo)) {
-        uniqueBills.add(r.billNo);
-        const due = getDueAmount(r, rentals);
-        const group = billGroups.get(r.billNo);
-        if (group?.isToday) todayDue += due;
-        if (group?.isThisMonth) monthDue += due;
+    const rentalsByBill = new Map<string, typeof rentals>();
+    for (const r of rentals) {
+      if (!r.billNo) continue;
+      const list = rentalsByBill.get(r.billNo);
+      if (list) list.push(r);
+      else rentalsByBill.set(r.billNo, [r]);
+    }
+
+    for (const [billNo, relatedRentals] of rentalsByBill.entries()) {
+      let aggTotal = 0;
+      let aggAdvance = 0;
+      for (const r of relatedRentals) {
+        aggTotal += (Number(r.total) || 0) + (Number(r.securityAmount) || 0) + (Number(r.penalty) || 0) - (Number(r.discount) || 0);
+        aggAdvance += Number(r.advance) || 0;
       }
-    });
+      const due = Math.max(0, aggTotal - aggAdvance);
+      const group = billGroups.get(billNo);
+      if (group?.isToday) todayDue += due;
+      if (group?.isThisMonth) monthDue += due;
+    }
 
     const activeRentals = rentals.filter((r) => r.status === "active").length;
     const availableItems = items.filter((i) => i.status === "available").length;

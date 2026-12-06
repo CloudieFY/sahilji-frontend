@@ -64,6 +64,8 @@ export function DeliveriesPage() {
   const [selectedDate, setSelectedDate] = useState(() => today());
   const [statusFilter, setStatusFilter] = useState("all");
   const [localSearch, setLocalSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 30;
   const [updating, setUpdating] = useState<string | null>(null);
   const canUpdateDeliveries = ["admin", "reception"].includes(role);
   const canSeeFinancials = ["admin", "reception"].includes(role);
@@ -116,6 +118,49 @@ export function DeliveriesPage() {
         return searchable.includes(query);
       });
   }, [rentals, getItem, getCustomer, selectedDate, statusFilter, localSearch, deferredGlobalSearch]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedDate, statusFilter, localSearch, deferredGlobalSearch]);
+
+  const billSummaryMap = useMemo(() => {
+    const groups = new Map<string, typeof rentals>();
+    for (const r of rentals) {
+      const key = r.billNo || r.id;
+      const list = groups.get(key);
+      if (list) list.push(r);
+      else groups.set(key, [r]);
+    }
+    const map = new Map<string, { due: number; securityAmount: number; securityReturned: boolean }>();
+    for (const [key, list] of groups.entries()) {
+      const securityAmount = list.reduce((sum, r) => sum + (Number(r.securityAmount) || 0), 0);
+      const securityReturned = list.some((r) => Boolean((r as any).securityReturned));
+      if (list.every((r) => r.status === "cancelled")) {
+        map.set(key, { due: 0, securityAmount, securityReturned });
+        continue;
+      }
+      let aggPiecesTotal = 0, aggSecurity = 0, aggDiscount = 0, aggPaid = 0;
+      for (const r of list) {
+        aggPiecesTotal += Number(r.total) || 0;
+        aggSecurity += Number(r.securityAmount) || 0;
+        aggDiscount += Number(r.discount) || 0;
+        aggPaid += (r.payments || []).reduce((sum: number, p: { amount: number }) => sum + (Number(p.amount) || 0), 0);
+      }
+      map.set(key, {
+        due: Math.max(0, aggPiecesTotal + aggSecurity - aggDiscount - aggPaid),
+        securityAmount,
+        securityReturned,
+      });
+    }
+    return map;
+  }, [rentals]);
+
+  const totalPages = Math.max(1, Math.ceil(deliveriesList.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedDeliveries = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return deliveriesList.slice(start, start + PAGE_SIZE);
+  }, [deliveriesList, safePage]);
 
   function buildStatusPayload(newStatus: string) {
     const payload: any = { status: newStatus };
@@ -261,11 +306,11 @@ export function DeliveriesPage() {
                   </td>
                 </tr>
               ) : (
-            deliveriesList.map((rental) => {
-              const dueAmount = getBillDueAmount(rental, rentals);
-              const relatedRentals = rental.billNo ? rentals.filter(r => r.billNo === rental.billNo) : [rental];
-              const billSecurityAmount = relatedRentals.reduce((sum, r) => sum + (Number(r.securityAmount) || 0), 0);
-              const isSecurityReturned = relatedRentals.some(r => (r as any).securityReturned);
+            paginatedDeliveries.map((rental) => {
+              const summary = billSummaryMap.get(rental.billNo || rental.id);
+              const dueAmount = summary?.due ?? 0;
+              const billSecurityAmount = summary?.securityAmount ?? (Number(rental.securityAmount) || 0);
+              const isSecurityReturned = summary?.securityReturned ?? Boolean((rental as any).securityReturned);
 
               return (
                   <tr key={rental.id} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted">
@@ -396,6 +441,35 @@ export function DeliveriesPage() {
           </table>
         </div>
       </div>
+
+      {deliveriesList.length > PAGE_SIZE && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground pt-2">
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, deliveriesList.length)} of {deliveriesList.length} records
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <span className="px-2">Page {safePage} of {totalPages}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

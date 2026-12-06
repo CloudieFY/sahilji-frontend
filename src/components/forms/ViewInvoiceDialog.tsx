@@ -36,13 +36,23 @@ export function ViewInvoiceDialog({
   rental,
   trigger,
   disabled,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   rental: Rental;
   trigger?: React.ReactNode;
   disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { rentals, getItem, getCustomer, updateRental } = useStore();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (isControlled) onOpenChange?.(next);
+    else setInternalOpen(next);
+  };
   const [downloading, setDownloading] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [collectingPayment, setCollectingPayment] = useState(false);
@@ -685,7 +695,8 @@ Thank you for choosing ARIHANT COLLECTION!`;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+      {!isControlled && (
+        <DialogTrigger asChild>
         {trigger ? (
           trigger
         ) : (
@@ -701,7 +712,8 @@ Thank you for choosing ARIHANT COLLECTION!`;
             <Eye className="h-4 w-4" />
           </Button>
         )}
-      </DialogTrigger>
+        </DialogTrigger>
+      )}
       <DialogContent className="sm:max-w-4xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden bg-background">
         {/* Header bar */}
         <DialogHeader className="p-4 sm:p-5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card shrink-0">

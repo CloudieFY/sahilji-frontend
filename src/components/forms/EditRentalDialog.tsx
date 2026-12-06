@@ -221,18 +221,28 @@ export function EditRentalDialog({
   onUpdated,
   trigger,
   disabled,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   rental: Rental;
   onUpdated?: (updated: Rental) => void;
-  trigger: React.ReactNode;
+  trigger?: React.ReactNode;
   disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { items, getItem, getCustomer, updateRental, updateItem, rentals, deleteRental, addRental } = useStore();
 
   const rentalItem = useMemo(() => getItem(rental.itemId), [getItem, rental.itemId]);
   const customer = useMemo(() => getCustomer(rental.customerId), [getCustomer, rental.customerId]);
 
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (isControlled) onOpenChange?.(next);
+    else setInternalOpen(next);
+  };
   const [loading, setLoading] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
   const [itemEditors, setItemEditors] = useState<Record<string, any>>({});
@@ -1267,7 +1277,7 @@ Thank you for choosing ARIHANT COLLECTION !`;
   return (
     <>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">Edit Rental</DialogTitle>

@@ -68,13 +68,13 @@ export default function CustomerDetailPage({ id }: { id: string }) {
     else if (role !== "admin" && role !== "reception") navigate("/availability");
   }, []);
 
-  const { customers, rentals, loading, getItem, deleteCustomer, ensureCustomers, ensureRentals, ensureItems } = useStore();
+  const { customers, rentals, customersLoading, rentalsLoading, getItem, deleteCustomer, ensureCustomers, ensureRentals } = useStore();
+  const loading = customersLoading || rentalsLoading;
 
   useEffect(() => {
     ensureCustomers();
     ensureRentals();
-    ensureItems({ images: false });
-  }, [ensureCustomers, ensureRentals, ensureItems]);
+  }, [ensureCustomers, ensureRentals]);
   const [deleting, setDeleting] = useState(false);
 
   const customer = useMemo(

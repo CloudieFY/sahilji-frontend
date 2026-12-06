@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button";
 
 import { toast } from "sonner";
 import { authApi, type User } from "@/lib/api";
-import * as XLSX from "xlsx";
 
 function formatDate(dateStr: string) {
   if (!dateStr) return "";
@@ -43,7 +42,7 @@ export default function ReportsPage() {
   useEffect(() => {
     const savedRole = localStorage.getItem("user_role")?.trim().toLowerCase();
     setRole(savedRole || "");
-    
+
     if (!savedRole) {
       navigate({ to: "/login" });
     } else if (savedRole !== "admin") {
@@ -51,15 +50,14 @@ export default function ReportsPage() {
     }
   }, []);
 
-  const { rentals, items, customers, loading, ensureRentals, ensureItems, ensureCustomers } = useStore();
+  const { rentals, items, getItem, getCustomer, rentalsLoading, itemsLoading, ensureRentals, ensureItems } = useStore();
 
   useEffect(() => {
     ensureRentals();
-    ensureItems({ images: false });
-    ensureCustomers();
-  }, [ensureRentals, ensureItems, ensureCustomers]);
+  }, [ensureRentals]);
   // Default to daily for all users (works for both admin and reception)
   const [reportType, setReportType] = useState<"daily" | "monthly" | "items" | "staff">("daily");
+  const loading = reportType === "items" ? itemsLoading || rentalsLoading : rentalsLoading;
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [staffList, setStaffList] = useState<User[]>([]);
@@ -97,13 +95,19 @@ export default function ReportsPage() {
 
   const itemStats = useMemo(() => {
     if (reportType !== "items") return [];
+    const statsByItemId = new Map<string, { revenue: number; rentalCount: number }>();
+    for (const r of rentals) {
+      const prev = statsByItemId.get(r.itemId) || { revenue: 0, rentalCount: 0 };
+      prev.revenue += (r.total || 0) + (r.penalty || 0);
+      prev.rentalCount += 1;
+      statsByItemId.set(r.itemId, prev);
+    }
     return items.map(item => {
-      const itemRentals = rentals.filter(r => r.itemId === item.id);
-      const revenue = itemRentals.reduce((sum, r) => sum + (r.total || 0) + (r.penalty || 0), 0);
+      const st = statsByItemId.get(item.id) || { revenue: 0, rentalCount: 0 };
       return {
         ...item,
-        revenue,
-        rentalCount: itemRentals.length
+        revenue: st.revenue,
+        rentalCount: st.rentalCount
       };
     }).sort((a, b) => b.revenue - a.revenue);
   }, [items, rentals, reportType]);
@@ -125,8 +129,10 @@ export default function ReportsPage() {
   useEffect(() => {
     if (reportType === "staff") {
       loadUsers();
+    } else if (reportType === "items") {
+      ensureItems({ images: false });
     }
-  }, [reportType]);
+  }, [reportType, ensureItems]);
 
   const updateUserStatus = async (identifier: string, status: string, message: string) => {
     try {
@@ -154,7 +160,7 @@ export default function ReportsPage() {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     let exportData: any[] = [];
     let filename = "Report.xlsx";
     let sheetName = "Report";
@@ -165,8 +171,8 @@ export default function ReportsPage() {
         return;
       }
       exportData = filteredRentals.map((r) => {
-        const client = customers.find((c) => c.id === r.customerId);
-        const item = items.find((i) => i.id === r.itemId);
+        const client = getCustomer(r.customerId);
+        const item = getItem(r.itemId);
         return {
           "Date": formatDate((r.createdAt || r.startDate || "").slice(0, 10)),
           "Bill No": r.billNo || r.id,
@@ -201,6 +207,7 @@ export default function ReportsPage() {
       sheetName = "Item Performance";
     }
 
+    const XLSX = await import("xlsx");
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
@@ -231,8 +238,8 @@ export default function ReportsPage() {
             View daily and monthly booking and revenue reports.
           </p>
         </div>
-        <Button 
-          onClick={handleExportExcel} 
+        <Button
+          onClick={handleExportExcel}
           className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 w-full sm:w-auto shrink-0"
         >
           <Download className="w-4 h-4" /> Export Excel
@@ -249,7 +256,7 @@ export default function ReportsPage() {
               <TabsTrigger value="staff" className="flex-1 sm:flex-none text-xs sm:text-sm">Staff</TabsTrigger>
             )}
           </TabsList>
-          
+
           {(reportType === "daily" || reportType === "monthly") && (
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <Filter className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -259,12 +266,12 @@ export default function ReportsPage() {
                 <div className="relative w-full sm:w-40 shrink-0">
                   <Input value={formatDate(selectedDate)} readOnly className="pr-8 bg-card border-border" />
                   <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                  <Input 
-                    type="date" 
-                    value={selectedDate} 
+                  <Input
+                    type="date"
+                    value={selectedDate}
                     onChange={(e) => setSelectedDate(e.target.value)}
                     onClick={(e) => {
-                      try { (e.target as HTMLInputElement).showPicker?.(); } catch (err) {}
+                      try { (e.target as HTMLInputElement).showPicker?.(); } catch (err) { }
                     }}
                     className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
                   />
@@ -273,12 +280,12 @@ export default function ReportsPage() {
                 <div className="relative w-full sm:w-40 shrink-0">
                   <Input value={formatDate(selectedMonth)} readOnly className="pr-8 bg-card border-border" />
                   <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                  <Input 
-                    type="month" 
-                    value={selectedMonth} 
+                  <Input
+                    type="month"
+                    value={selectedMonth}
                     onChange={(e) => setSelectedMonth(e.target.value)}
                     onClick={(e) => {
-                      try { (e.target as HTMLInputElement).showPicker?.(); } catch (err) {}
+                      try { (e.target as HTMLInputElement).showPicker?.(); } catch (err) { }
                     }}
                     className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
                   />
@@ -504,8 +511,8 @@ export default function ReportsPage() {
                       </TableRow>
                     ) : (
                       filteredRentals.map(r => {
-                        const client = customers.find(c => c.id === r.customerId);
-                        const item = items.find(i => i.id === r.itemId);
+                        const client = getCustomer(r.customerId);
+                        const item = getItem(r.itemId);
                         return (
                           <TableRow key={r.id} className="border-border hover:bg-secondary/30">
                             <TableCell className="whitespace-nowrap">{formatDate((r.createdAt || r.startDate || "").slice(0, 10))}</TableCell>

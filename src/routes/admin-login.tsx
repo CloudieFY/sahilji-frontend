@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import brandLogo from "@/assets/logo.png";
+const brandLogo = "/logo-sm.png";
 import { Eye, EyeOff } from "lucide-react";
 import { Link } from "../App";
 import { authApi } from "@/lib/api";

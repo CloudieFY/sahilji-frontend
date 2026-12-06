@@ -27,7 +27,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Edit2, Plus, Trash2, Search } from "lucide-react";
+import { Edit2, Plus, Trash2, Search, Eye, Ban } from "lucide-react";
 import { EditRentalDialog } from "@/components/forms/EditRentalDialog";
 import { NewRentalDialog } from "@/components/forms/NewRentalDialog";
 import { ViewInvoiceDialog } from "@/components/forms/ViewInvoiceDialog";
@@ -98,6 +98,10 @@ export default function RentalsPage() {
   }, [ensureRentals]);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [activeInvoiceRental, setActiveInvoiceRental] = useState<any | null>(null);
+  const [activeCancelRental, setActiveCancelRental] = useState<any | null>(null);
+  const [activeEditRental, setActiveEditRental] = useState<any | null>(null);
+  const [activeDeleteRental, setActiveDeleteRental] = useState<{ id: string; billNo?: string } | null>(null);
   const [localSearch, setLocalSearch] = useState("");
   const [debouncedLocalSearch, setDebouncedLocalSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -375,34 +379,55 @@ export default function RentalsPage() {
                     </span>
                   </div>
                   <div className="mt-3 flex justify-end items-center gap-2">
-                    <ViewInvoiceDialog rental={r} disabled={deletingId === r.id} />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      disabled={deletingId === r.id}
+                      onClick={() => setActiveInvoiceRental(r)}
+                      className="h-8 w-8 border-gold/40 text-gold hover:bg-gold/10"
+                      aria-label={`View invoice ${r.billNo || r.id}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
                     {r.status !== "returned" && r.status !== "cancelled" && (
-                      <CancelOrderDialog rental={r} disabled={deletingId === r.id} />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        disabled={deletingId === r.id}
+                        onClick={() => setActiveCancelRental(r)}
+                        className="h-8 w-8 border-destructive/40 text-destructive hover:bg-destructive/10"
+                        aria-label={`Cancel order ${r.billNo || r.id}`}
+                      >
+                        <Ban className="h-4 w-4" />
+                      </Button>
                     )}
-                    <EditRentalDialog
-                      rental={r}
-                      trigger={
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-8 w-8 border-border bg-transparent hover:bg-secondary/30"
-                          aria-label={`Edit rental ${r.id}`}
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </Button>
-                      }
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
                       disabled={deletingId === r.id}
-                      onUpdated={() => {
-                        toast.success(`Rental ${r.id} updated`);
+                      onClick={() => setActiveEditRental(r)}
+                      className="h-8 w-8 border-border bg-transparent hover:bg-secondary/30"
+                      aria-label={`Edit rental ${r.id}`}
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive"
+                      disabled={deletingId === r.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveDeleteRental({ id: r.id, billNo: r.billNo });
                       }}
-                    />
-                    <DeleteRentalDialog
-                      rentalId={r.id}
-                      billNo={r.billNo}
-                      disabled={deletingId === r.id}
-                      onDelete={() => handleDelete(r.id, r.billNo)}
-                    />
+                      className="h-8 w-8 bg-destructive/90 text-destructive-foreground hover:bg-destructive"
+                      aria-label={`Delete rental ${r.id}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -515,32 +540,55 @@ export default function RentalsPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <ViewInvoiceDialog rental={r} disabled={deletingId === r.id} />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        disabled={deletingId === r.id}
+                        onClick={() => setActiveInvoiceRental(r)}
+                        className="h-8 w-8 border-gold/40 text-gold hover:bg-gold/10"
+                        aria-label={`View invoice ${r.billNo || r.id}`}
+                      >
+                        <Eye className="h-4 w-4" />
+                      </Button>
                       {r.status !== "returned" && r.status !== "cancelled" && (
-                        <CancelOrderDialog rental={r} disabled={deletingId === r.id} />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="outline"
+                          disabled={deletingId === r.id}
+                          onClick={() => setActiveCancelRental(r)}
+                          className="h-8 w-8 border-destructive/40 text-destructive hover:bg-destructive/10"
+                          aria-label={`Cancel order ${r.billNo || r.id}`}
+                        >
+                          <Ban className="h-4 w-4" />
+                        </Button>
                       )}
-                      <EditRentalDialog
-                        rental={r}
-                        trigger={
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="outline"
-                            className="h-8 w-8 border-border bg-transparent hover:bg-secondary/30"
-                            aria-label={`Edit rental ${r.id}`}
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Button>
-                        }
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
                         disabled={deletingId === r.id}
-                        onUpdated={() => toast.success(`Rental ${r.id} updated`)}
-                      />
-                      <DeleteRentalDialog
-                        rentalId={r.id}
-                        billNo={r.billNo}
+                        onClick={() => setActiveEditRental(r)}
+                        className="h-8 w-8 border-border bg-transparent hover:bg-secondary/30"
+                        aria-label={`Edit rental ${r.id}`}
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="destructive"
                         disabled={deletingId === r.id}
-                        onDelete={() => handleDelete(r.id, r.billNo)}
-                      />
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveDeleteRental({ id: r.id, billNo: r.billNo });
+                        }}
+                        className="h-8 w-8 bg-destructive/90 text-destructive-foreground hover:bg-destructive"
+                        aria-label={`Delete rental ${r.id}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -580,6 +628,68 @@ export default function RentalsPage() {
             </Button>
           </div>
         </div>
+      )}
+      {activeInvoiceRental && (
+        <ViewInvoiceDialog
+          rental={activeInvoiceRental}
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setActiveInvoiceRental(null);
+          }}
+        />
+      )}
+      {activeCancelRental && (
+        <CancelOrderDialog
+          rental={activeCancelRental}
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setActiveCancelRental(null);
+          }}
+        />
+      )}
+      {activeEditRental && (
+        <EditRentalDialog
+          rental={activeEditRental}
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setActiveEditRental(null);
+          }}
+          onUpdated={() => toast.success(`Rental ${activeEditRental.id} updated`)}
+        />
+      )}
+      {activeDeleteRental && (
+        <AlertDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setActiveDeleteRental(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="font-display text-2xl">
+                Delete order {activeDeleteRental.billNo || activeDeleteRental.id}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                This will remove this rented item record from the rentals ledger.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deletingId === activeDeleteRental.id}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deletingId === activeDeleteRental.id}
+                onClick={async (e) => {
+                  e.preventDefault();
+                  const target = activeDeleteRental;
+                  await handleDelete(target.id, target.billNo);
+                  setActiveDeleteRental(null);
+                }}
+              >
+                {deletingId === activeDeleteRental.id ? "Deleting..." : "Delete"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </AppShell>
   );

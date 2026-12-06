@@ -215,9 +215,27 @@ async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
   return executeFetch();
 }
 
+export interface PaginatedResponse<T> {
+  data: T[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 // Items API
 export const itemsApi = {
   getMeta: () => apiRequest<Item[]>(`${API_BASE}/items`),
+  getPage: (params: { page?: number; limit?: number; search?: string; status?: string; category?: string; images?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.search) qs.set('search', params.search);
+    if (params.status) qs.set('status', params.status);
+    if (params.category) qs.set('category', params.category);
+    if (params.images) qs.set('images', 'true');
+    return apiRequest<PaginatedResponse<Item>>(`${API_BASE}/items?${qs.toString()}`);
+  },
   getImages: () => apiRequest<Array<{ customId: string; image: string }>>(`${API_BASE}/items/images`),
   getAll: async () => {
     const [items, imageMap] = await Promise.all([
@@ -261,6 +279,14 @@ export const itemsApi = {
 // Customers API
 export const customersApi = {
   getAll: () => apiRequest<Customer[]>(`${API_BASE}/customers`),
+  getPage: (params: { page?: number; limit?: number; search?: string; tier?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.search) qs.set('search', params.search);
+    if (params.tier) qs.set('tier', params.tier);
+    return apiRequest<PaginatedResponse<Customer>>(`${API_BASE}/customers?${qs.toString()}`);
+  },
   getById: (id: string) => apiRequest<Customer>(`${API_BASE}/customers/${id}`),
   create: (data: Omit<Customer, '_id' | 'id' | 'customId' | 'totalSpent' | 'rentals' | 'joined' | 'createdAt' | 'updatedAt'>) =>
     apiRequest<Customer>(`${API_BASE}/customers`, {
@@ -285,6 +311,14 @@ export const billsApi = {
 // Rentals API
 export const rentalsApi = {
   getAll: () => apiRequest<Rental[]>(`${API_BASE}/rentals`),
+  getPage: (params: { page?: number; limit?: number; search?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.search) qs.set('search', params.search);
+    if (params.status) qs.set('status', params.status);
+    return apiRequest<PaginatedResponse<Rental>>(`${API_BASE}/rentals?${qs.toString()}`);
+  },
   getById: (id: string) => apiRequest<Rental>(`${API_BASE}/rentals/${id}`),
   create: (data: Omit<Rental, '_id' | 'id' | 'customId' | 'createdAt' | 'updatedAt'>) =>
     apiRequest<Rental>(`${API_BASE}/rentals`, {

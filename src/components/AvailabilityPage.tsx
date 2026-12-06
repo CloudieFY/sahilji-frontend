@@ -58,19 +58,31 @@ function getRentalBoundary(value: string, boundary: "start" | "end") {
 }
 
 export function AvailabilityPage() {
-  const { items, rentals, customers, searchQuery, ensureItems, ensureRentals, ensureCustomers } = useStore();
+  const { items, rentals, getCustomer, searchQuery, ensureItems, ensureRentals } = useStore();
   const deferredGlobalSearch = useDeferredValue(searchQuery);
 
   useEffect(() => {
     ensureItems({ images: true });
     ensureRentals();
-    ensureCustomers();
-  }, [ensureItems, ensureRentals, ensureCustomers]);
+  }, [ensureItems, ensureRentals]);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 24;
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [startTime, setStartTime] = useState(START_OF_DAY);
   const [endTime, setEndTime] = useState(END_OF_DAY);
+
+  const openRentalsByItemId = useMemo(() => {
+    const map = new Map<string, typeof rentals>();
+    for (const r of rentals) {
+      if (r.status !== "active" && r.status !== "upcoming" && r.status !== "overdue") continue;
+      const list = map.get(r.itemId);
+      if (list) list.push(r);
+      else map.set(r.itemId, [r]);
+    }
+    return map;
+  }, [rentals]);
 
   const availabilityData = useMemo(() => {
     const query = (search || deferredGlobalSearch || "").trim().toLowerCase();
@@ -85,7 +97,7 @@ export function AvailabilityPage() {
         return !query || searchable.includes(query);
       })
       .map((item) => {
-        const itemRentals = rentals.filter((r) => r.itemId === item.id && (r.status === "active" || r.status === "upcoming" || r.status === "overdue"));
+        const itemRentals = [...(openRentalsByItemId.get(item.id) || [])];
         
         itemRentals.sort((a, b) => getRentalBoundary(a.startDate || "", "start").getTime() - getRentalBoundary(b.startDate || "", "start").getTime());
         
@@ -117,7 +129,18 @@ export function AvailabilityPage() {
           nextAvailable
         };
       });
-  }, [items, rentals, search, deferredGlobalSearch, startDate, startTime, endDate, endTime]);
+  }, [items, openRentalsByItemId, search, deferredGlobalSearch, startDate, startTime, endDate, endTime]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, deferredGlobalSearch, startDate, endDate, startTime, endTime]);
+
+  const totalPages = Math.max(1, Math.ceil(availabilityData.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedAvailability = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return availabilityData.slice(start, start + PAGE_SIZE);
+  }, [availabilityData, safePage]);
 
   const rawStart = toLocalDateTime(startDate, startTime);
   const rawEnd = toLocalDateTime(endDate, endTime);
@@ -209,7 +232,7 @@ export function AvailabilityPage() {
              No products found matching your search.
            </div>
         ) : (
-          availabilityData.map(({ item, rentals: itemRentals, currentRental, nextAvailable }) => {
+          paginatedAvailability.map(({ item, rentals: itemRentals, currentRental, nextAvailable }) => {
             const isAvailable = !currentRental;
             
             return (
@@ -260,7 +283,7 @@ export function AvailabilityPage() {
                       ) : (
                         <div className="space-y-2">
                           {itemRentals.map(rental => {
-                             const customer = customers?.find(c => c.id === rental.customerId);
+                             const customer = getCustomer(rental.customerId);
                              const rentalStart = getRentalBoundary(rental.startDate || "", "start");
                              const rentalEnd = getRentalBoundary(rental.endDate || "", "end");
                              const rangeStart = toLocalDateTime(targetStartDate, targetStartTime);
@@ -300,6 +323,33 @@ export function AvailabilityPage() {
           })
         )}
       </div>
+
+      {availabilityData.length > PAGE_SIZE && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground pt-2">
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, availabilityData.length)} of {availabilityData.length} products
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 rounded-md border border-border bg-card disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <span className="px-2">Page {safePage} of {totalPages}</span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 rounded-md border border-border bg-card disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -135,6 +135,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [addPieceOpen, setAddPieceOpen] = useState(false);
+  const [newRentalOpen, setNewRentalOpen] = useState(false);
   const [role, setRole] = useState("");
   const [userName, setUserName] = useState("");
   const [searchInput, setSearchInput] = useState(searchQuery);
@@ -225,7 +227,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen w-full">
-      <aside className="hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar/90 backdrop-blur-xl md:flex lg:w-64 sticky top-0">
+      <aside className="hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex lg:w-64 sticky top-0">
         <div className="px-6 py-7 shrink-0">
           <Brand />
         </div>
@@ -272,7 +274,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-10 min-h-14 border-b border-border bg-background/55 backdrop-blur-xl sm:min-h-16">
+        <header className="sticky top-0 z-10 min-h-14 border-b border-border bg-background/95 sm:min-h-16">
 
           <div className="flex h-14 items-center gap-2 px-4 sm:h-16 sm:gap-4 sm:px-6 lg:px-10">
             <Button
@@ -322,52 +324,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Button>
               {/* New Piece Button - visible on inventory page for authorized roles */}
               {pathname.startsWith('/inventory') && ["admin", "employee", "reception"].includes(role) && (
-                <AddPieceDialog
-                  categories={itemCategories}
-                  subcategoryByCategory={dynamicSubcategoryByCategory}
-                  trigger={
-                    <Button
-                      size="icon"
-                      className="sm:hidden"
-                      aria-label="New Piece"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                  }
-                />
-              )}
-              {pathname.startsWith('/inventory') && ["admin", "employee", "reception"].includes(role) && (
-                <AddPieceDialog
-                  categories={itemCategories}
-                  subcategoryByCategory={dynamicSubcategoryByCategory}
-                  trigger={
-                    <Button className="hidden sm:inline-flex">
-                      <Plus className="mr-1.5 h-4 w-4" /> New Piece
-                    </Button>
-                  }
-                />
+                <>
+                  <Button
+                    size="icon"
+                    className="sm:hidden"
+                    aria-label="New Piece"
+                    onClick={() => setAddPieceOpen(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                  <Button className="hidden sm:inline-flex" onClick={() => setAddPieceOpen(true)}>
+                    <Plus className="mr-1.5 h-4 w-4" /> New Piece
+                  </Button>
+                </>
               )}
               {(role === "admin" || role === "reception") && (
-                <NewRentalDialog
-                  trigger={
-                    <Button
-                      size="icon"
-                      className="bg-gold text-gold-foreground hover:bg-gold/90 sm:hidden"
-                      aria-label="New rental"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                  }
-                />
-              )}
-              {(role === "admin" || role === "reception") && (
-                <NewRentalDialog
-                  trigger={
-                    <Button className="hidden bg-gold text-gold-foreground shadow-glow hover:bg-gold/90 sm:inline-flex">
-                      <Plus className="mr-1.5 h-4 w-4" /> New Rental
-                    </Button>
-                  }
-                />
+                <>
+                  <Button
+                    size="icon"
+                    className="bg-gold text-gold-foreground hover:bg-gold/90 sm:hidden"
+                    aria-label="New rental"
+                    onClick={() => setNewRentalOpen(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    className="hidden bg-gold text-gold-foreground shadow-glow hover:bg-gold/90 sm:inline-flex"
+                    onClick={() => setNewRentalOpen(true)}
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" /> New Rental
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -390,6 +377,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+      {addPieceOpen && (
+        <AddPieceDialog
+          open={addPieceOpen}
+          onOpenChange={setAddPieceOpen}
+          categories={itemCategories}
+          subcategoryByCategory={dynamicSubcategoryByCategory}
+        />
+      )}
+      {newRentalOpen && (
+        <NewRentalDialog open={newRentalOpen} onOpenChange={setNewRentalOpen} />
+      )}
     </div>
   );
 }

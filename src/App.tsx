@@ -1,23 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 
-// --- 1. Route Imports ---
-import Index from './routes/index';
-import AdminLogin from './routes/admin-login';
-import Approvals from './routes/approvals';
-import Availability from './routes/availability';
-import Calendar from './routes/calendar';
-import Customers from './routes/customers';
-import Deliveries from './routes/deliveries';
-import DueProducts from './routes/due-products';
-import Inventory from './routes/inventory';
-import Login from './routes/login';
-import Rentals from './routes/rentals';
-import Reports from './routes/reports';
-import ReturnItems from './routes/return-items';
-import Settings from './routes/settings';
-import SignupPage from './routes/signup';
-import ReceptionSignupPage from './routes/reception-signup';
-import CustomerDetailPage from './routes/customer-detail';
+// --- 1. Route Imports (Code-Split) ---
+const Index = lazy(() => import('./routes/index'));
+const AdminLogin = lazy(() => import('./routes/admin-login'));
+const Approvals = lazy(() => import('./routes/approvals'));
+const Availability = lazy(() => import('./routes/availability'));
+const Calendar = lazy(() => import('./routes/calendar'));
+const Customers = lazy(() => import('./routes/customers'));
+const Deliveries = lazy(() => import('./routes/deliveries'));
+const DueProducts = lazy(() => import('./routes/due-products'));
+const Inventory = lazy(() => import('./routes/inventory'));
+const Login = lazy(() => import('./routes/login'));
+const Rentals = lazy(() => import('./routes/rentals'));
+const Reports = lazy(() => import('./routes/reports'));
+const ReturnItems = lazy(() => import('./routes/return-items'));
+const Settings = lazy(() => import('./routes/settings'));
+const SignupPage = lazy(() => import('./routes/signup'));
+const ReceptionSignupPage = lazy(() => import('./routes/reception-signup'));
+const CustomerDetailPage = lazy(() => import('./routes/customer-detail'));
 
 
 // --- 1. Custom Link Component ---
@@ -93,8 +93,14 @@ export default function App() {
   }
 
   return (
-    <>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+          Loading...
+        </div>
+      }
+    >
       {content}
-    </>
+    </Suspense>
   );
 }

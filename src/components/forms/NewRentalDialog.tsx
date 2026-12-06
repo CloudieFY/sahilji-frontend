@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, type ReactNode } from "react";
+import { useMemo, useRef, useState, useEffect, type ReactNode } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
 import {
@@ -27,7 +27,7 @@ import type { RentalStatus } from "@/data/mock";
 
 import { AddCustomerDialog } from "./AddCustomerDialog";
 import { AddPieceDialog } from "./AddPieceDialog";
-import { Plus, Trash2, Calendar } from "lucide-react";
+import { Plus, Trash2, Calendar, Check, ChevronDown, Search } from "lucide-react";
 import { getInvoiceContent, formatDate, printInvoiceHtml } from "@/lib/invoiceTemplate";
 
 const schema = z
@@ -89,6 +89,114 @@ function getTimePeriod(
   return "Night";
 }
 
+function ClientSearchPicker({
+  customers,
+  selectedCustomerId,
+  selectedCustomer,
+  onSelect,
+}: {
+  customers: any[];
+  selectedCustomerId: string;
+  selectedCustomer?: any;
+  onSelect: (customerId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [open]);
+
+  const filteredClients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return customers.slice(0, 60);
+    return customers
+      .filter((c) => {
+        const text = [c.name, c.phone, c.secondaryPhone, c.id, c.tier]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return text.includes(q);
+      })
+      .slice(0, 60);
+  }, [customers, search]);
+
+  return (
+    <div className="relative" ref={pickerRef}>
+      <button
+        id="client"
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <span className={`truncate ${selectedCustomer ? "text-foreground" : "text-muted-foreground"}`}>
+          {selectedCustomer
+            ? `${selectedCustomer.name} - ${selectedCustomer.tier}`
+            : "Choose a client..."}
+        </span>
+        <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+      </button>
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-border bg-popover text-popover-foreground shadow-lg">
+          <div className="flex items-center border-b border-border px-2.5 py-1.5">
+            <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <input
+              autoFocus
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setOpen(false);
+              }}
+              placeholder="Search name, phone, ID..."
+              className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto p-1">
+            {filteredClients.length === 0 ? (
+              <div className="px-2 py-4 text-center text-xs text-muted-foreground">
+                No matching clients found.
+              </div>
+            ) : (
+              filteredClients.map((c) => {
+                const selected = selectedCustomerId === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(c.id);
+                      setOpen(false);
+                      setSearch("");
+                    }}
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground ${
+                      selected ? "bg-accent text-accent-foreground font-medium" : ""
+                    }`}
+                  >
+                    <span className="truncate">
+                      {c.name} - {c.tier}
+                      {c.phone ? ` (${c.phone})` : ""}
+                    </span>
+                    {selected && <Check className="ml-2 h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function NewRentalDialog({
   trigger,
   open,
@@ -136,6 +244,28 @@ export function NewRentalDialog({
   const [addPieceOpen, setAddPieceOpen] = useState(false);
   const [addClientOpen, setAddClientOpen] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
+  const [openPieceSelectIndex, setOpenPieceSelectIndex] = useState<number | null>(null);
+
+  const openRentalsByItemKey = useMemo(() => {
+    const map = new Map<string, typeof rentals>();
+    const addKey = (key: any, r: (typeof rentals)[number]) => {
+      if (!key) return;
+      const k = String(key);
+      const list = map.get(k);
+      if (list) {
+        if (!list.includes(r)) list.push(r);
+      } else {
+        map.set(k, [r]);
+      }
+    };
+    for (const r of rentals) {
+      if (r.status !== "active" && r.status !== "upcoming" && r.status !== "overdue") continue;
+      addKey(r.itemId, r);
+      addKey((r as any).item?._id, r);
+      addKey((r as any).item?.customId, r);
+    }
+    return map;
+  }, [rentals]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === form.customerId),
@@ -175,17 +305,14 @@ export function NewRentalDialog({
     const isSafa = isSafaItem(item);
     const stockQty = Number((item as any)?.quantity) || 1;
 
-    // Find all rentals matching this item
-    const matchingRentals = rentals.filter((r) => {
-      return (
-        r.itemId === item.id ||
-        r.itemId === item.customId ||
-        (r as any).itemId === item._id ||
-        (r as any).item?._id === item._id ||
-        (r as any).item?.customId === item.id ||
-        (r as any).item?.customId === item.customId
-      );
-    });
+    // O(1) lookup for open rentals matching this item
+    const matchingSet = new Set<(typeof rentals)[number]>();
+    for (const k of [item.id, item.customId, item._id]) {
+      if (!k) continue;
+      const list = openRentalsByItemKey.get(String(k));
+      if (list) list.forEach((r) => matchingSet.add(r));
+    }
+    const matchingRentals = Array.from(matchingSet);
 
     if (isSafa) {
       const overlappingRentals = matchingRentals.filter((r) => {
@@ -602,25 +729,12 @@ export function NewRentalDialog({
                       <Plus className="h-3 w-3" /> Add client
                     </button>
                   </div>
-                  <Select
-                    value={form.customerId}
-                    onValueChange={(v) => {
-                      const client = customers.find((c) => c.id === v);
-                      console.log("[NewRentalDialog] Client selected:", { id: v, name: client?.name, tier: client?.tier });
-                      setForm({ ...form, customerId: v });
-                    }}
-                  >
-                    <SelectTrigger id="client" className="[&>span]:truncate">
-                      <SelectValue placeholder="Choose a client..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {customers.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.name} - {c.tier}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <ClientSearchPicker
+                    customers={customers}
+                    selectedCustomerId={form.customerId}
+                    selectedCustomer={selectedCustomer}
+                    onSelect={(id) => setForm((prev) => ({ ...prev, customerId: id }))}
+                  />
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="address">Customer Address</Label>
@@ -670,6 +784,8 @@ export function NewRentalDialog({
                         )}
                       </div>
                       <Select
+                        open={openPieceSelectIndex === index}
+                        onOpenChange={(o) => setOpenPieceSelectIndex(o ? index : null)}
                         value={piece.itemId}
                         onValueChange={(v) => {
                           if (form.pieces.some(p => p.itemId === v && p.id !== piece.id)) {
@@ -697,23 +813,34 @@ export function NewRentalDialog({
                           <SelectValue placeholder="Choose a piece..." />
                         </SelectTrigger>
                         <SelectContent>
-                          {items.map((i) => {
-                            const booked = isItemAlreadyBooked(i, piece.deliveryDate, piece.endDate);
-                            return (
-                              <SelectItem key={i.id} value={i.id} disabled={booked}>
-                                <div className="flex items-center justify-between w-full gap-2">
-                                  <span className={booked ? "line-through opacity-60" : ""}>
-                                    {i.customId ? `(${i.customId}) ` : ""}{i.name} - {formatCurrencyINR(i.pricePerDay)}
-                                  </span>
-                                  {booked && (
-                                    <span className="text-[10px] bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400 px-1.5 py-0.5 rounded font-semibold ml-2 shrink-0">
-                                      Booked
-                                    </span>
-                                  )}
-                                </div>
-                              </SelectItem>
-                            );
-                          })}
+                          {openPieceSelectIndex === index
+                            ? items.map((i) => {
+                                const booked = isItemAlreadyBooked(i, piece.deliveryDate, piece.endDate);
+                                return (
+                                  <SelectItem key={i.id} value={i.id} disabled={booked}>
+                                    <div className="flex items-center justify-between w-full gap-2">
+                                      <span className={booked ? "line-through opacity-60" : ""}>
+                                        {i.customId ? `(${i.customId}) ` : ""}{i.name} - {formatCurrencyINR(i.pricePerDay)}
+                                      </span>
+                                      {booked && (
+                                        <span className="text-[10px] bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400 px-1.5 py-0.5 rounded font-semibold ml-2 shrink-0">
+                                          Booked
+                                        </span>
+                                      )}
+                                    </div>
+                                  </SelectItem>
+                                );
+                              })
+                            : (() => {
+                                if (!piece.itemId) return null;
+                                const selectedItem = items.find((i) => i.id === piece.itemId);
+                                if (!selectedItem) return null;
+                                return (
+                                  <SelectItem key={selectedItem.id} value={selectedItem.id}>
+                                    {selectedItem.customId ? `(${selectedItem.customId}) ` : ""}{selectedItem.name} - {formatCurrencyINR(selectedItem.pricePerDay)}
+                                  </SelectItem>
+                                );
+                              })()}
                         </SelectContent>
                       </Select>
                     </div>

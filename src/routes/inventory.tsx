@@ -20,7 +20,6 @@ import { Edit2, Plus, Trash2, Upload } from "lucide-react";
 import { AddPieceDialog } from "@/components/forms/AddPieceDialog";
 import { EditPieceDialog } from "@/components/forms/EditPieceDialog";
 import { toast } from "sonner";
-import * as XLSX from "xlsx";
 
 const DEFAULT_CATEGORIES = {
   MENS: "Mens",
@@ -44,7 +43,7 @@ const DEFAULT_SUBCATEGORY_BY_CATEGORY = {
   ],
 };
 
-function InventoryItemCard({ item, role, deletingId, handleDelete }: { item: any; role: string; deletingId: string | null; handleDelete: (id: string, name: string) => void; }) {
+function InventoryItemCard({ item, role, onEdit, onDeleteRequest }: { item: any; role: string; onEdit: (item: any) => void; onDeleteRequest: (item: any) => void; }) {
   const [imgIndex, setImgIndex] = useState(0);
   const images = item.images && item.images.length > 0 ? item.images : (item.image ? [item.image] : []);
 
@@ -88,36 +87,26 @@ function InventoryItemCard({ item, role, deletingId, handleDelete }: { item: any
         {(role === "admin" || role === "reception") && (
           <div className="absolute top-3 right-3 opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 z-20">
             <div className="flex items-center gap-2">
-              <EditPieceDialog
-                item={item}
-                trigger={
-                  <Button type="button" size="icon" variant="outline" className="h-8 w-8 border-gold/40 bg-secondary/10 hover:bg-secondary/30" aria-label={`Edit ${item.name}`}>
-                    <Edit2 className="h-4 w-4" />
-                  </Button>
-                }
-                onUpdated={() => toast.success(`Updated ${item.name}`)}
-              />
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button type="button" size="icon" variant="destructive" className="h-8 w-8 bg-destructive/90 text-destructive-foreground hover:bg-destructive" aria-label={`Delete ${item.name}`}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle className="font-display text-2xl">Delete {item.name}?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This will remove the piece from inventory. Any rentals linked to this item will also disappear from this screen.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deletingId === item.id} onClick={() => handleDelete(item.id, item.name)}>
-                      {deletingId === item.id ? "Deleting..." : "Delete"}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                onClick={() => onEdit(item)}
+                className="h-8 w-8 border-gold/40 bg-secondary/10 hover:bg-secondary/30"
+                aria-label={`Edit ${item.name}`}
+              >
+                <Edit2 className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="destructive"
+                onClick={() => onDeleteRequest(item)}
+                className="h-8 w-8 bg-destructive/90 text-destructive-foreground hover:bg-destructive"
+                aria-label={`Delete ${item.name}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
           </div>
         )}
@@ -171,6 +160,8 @@ export default function InventoryPage() {
   const [activeCategory, setActiveCategory] = useState("All");
   const [activeSubcategory, setActiveSubcategory] = useState("All");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<any | null>(null);
+  const [deleteTargetItem, setDeleteTargetItem] = useState<any | null>(null);
   const [uploading, setUploading] = useState(false);
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 24;
@@ -325,6 +316,7 @@ export default function InventoryPage() {
     try {
       // Read file on frontend to bypass strict backend validation
       const buffer = await file.arrayBuffer();
+      const XLSX = await import("xlsx");
       const workbook = XLSX.read(buffer);
       const worksheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows: any[] = XLSX.utils.sheet_to_json(worksheet);
@@ -511,7 +503,7 @@ export default function InventoryPage() {
           </Card>
         )}
         {paginatedItems.map((item) => (
-          <InventoryItemCard key={item.id} item={item} role={role} deletingId={deletingId} handleDelete={handleDelete} />
+          <InventoryItemCard key={item.id} item={item} role={role} onEdit={setEditingItem} onDeleteRequest={setDeleteTargetItem} />
         ))}
       </div>
 
@@ -544,6 +536,49 @@ export default function InventoryPage() {
             </Button>
           </div>
         </div>
+      )}
+      {editingItem && (
+        <EditPieceDialog
+          item={editingItem}
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setEditingItem(null);
+          }}
+          onUpdated={() => toast.success(`Updated ${editingItem.name}`)}
+        />
+      )}
+
+      {deleteTargetItem && (
+        <AlertDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTargetItem(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="font-display text-2xl">Delete {deleteTargetItem.name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will remove the piece from inventory. Any rentals linked to this item will also disappear from this screen.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deletingId === deleteTargetItem.id}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deletingId === deleteTargetItem.id}
+                onClick={async (e) => {
+                  e.preventDefault();
+                  const target = deleteTargetItem;
+                  await handleDelete(target.id, target.name);
+                  setDeleteTargetItem(null);
+                }}
+              >
+                {deletingId === deleteTargetItem.id ? "Deleting..." : "Delete"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </AppShell>
   );
