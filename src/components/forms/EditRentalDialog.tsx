@@ -255,13 +255,20 @@ export function EditRentalDialog({
   const [updatingPayment, setUpdatingPayment] = useState(false);
 
   const [addInventoryOpen, setAddInventoryOpen] = useState(false);
-  const [addBillPieceOpen, setAddBillPieceOpen] = useState(false);
-  const [newPieceItemId, setNewPieceItemId] = useState("");
-  const [newPieceItemNo, setNewPieceItemNo] = useState("");
-  const [newPieceRate, setNewPieceRate] = useState<number>(0);
-  const [newPieceDeliveryDate, setNewPieceDeliveryDate] = useState(today());
-  const [newPieceEndDate, setNewPieceEndDate] = useState(today());
-  const [newPieceLoading, setNewPieceLoading] = useState(false);
+  const [pendingPieces, setPendingPieces] = useState<Array<{
+    tempId: string;
+    itemId: string;
+    itemNo: string;
+    rate: number;
+    quantity: number;
+    deliveryDate: string;
+    deliveryTime: string;
+    deliveryTimePeriod: string;
+    endDate: string;
+    endTime: string;
+    endTimePeriod: string;
+    remark: string;
+  }>>([]);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [selectedCancelPiece, setSelectedCancelPiece] = useState<Rental | null>(null);
 
@@ -348,9 +355,10 @@ export function EditRentalDialog({
   // otherwise payments get written to the wrong piece on save.
   const billRental = mainBillRental;
 
-  async function ensureBillNo() {
+  async function ensureBillNo(): Promise<string> {
     console.log('[EditRentalDialog] ensureBillNo called.');
-    if (form.billNo?.trim()) return;
+    const existing = form.billNo?.trim();
+    if (existing) return existing;
     setBillNoLoading(true);
 
     // Find highest bill number and strictly increment
@@ -370,6 +378,7 @@ export function EditRentalDialog({
     console.log('[EditRentalDialog] Generated new bill number:', newBillNo);
     setForm((c) => ({ ...c, billNo: newBillNo }));
     setBillNoLoading(false);
+    return newBillNo;
   }
 
   useEffect(() => {
@@ -425,13 +434,46 @@ export function EditRentalDialog({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPendingPieces([]);
+      return;
+    }
     setForm(createFormState(mainBillRental, billPayments));
     const nextEditors = Object.fromEntries(
       relatedRentals.map((entry) => [entry.id, createItemEditorState(entry)]),
     );
     setItemEditors(nextEditors);
   }, [open, relatedRentals, getItem, mainBillRental, billPayments]);
+
+  const addPendingPiece = () => {
+    const defaultStart = form.deliveryDate || today();
+    const defaultEnd = form.endDate && form.endDate >= defaultStart ? form.endDate : defaultStart;
+    setPendingPieces((prev) => [
+      ...prev,
+      {
+        tempId: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        itemId: "",
+        itemNo: "",
+        rate: 0,
+        quantity: 1,
+        deliveryDate: defaultStart,
+        deliveryTime: form.deliveryTime || "10:00",
+        deliveryTimePeriod: form.deliveryTimePeriod || "Morning",
+        endDate: defaultEnd,
+        endTime: form.endTime || "10:00",
+        endTimePeriod: form.endTimePeriod || "Morning",
+        remark: "",
+      },
+    ]);
+  };
+
+  const updatePendingPiece = (tempId: string, patch: Partial<(typeof pendingPieces)[number]>) => {
+    setPendingPieces((prev) => prev.map((p) => (p.tempId === tempId ? { ...p, ...patch } : p)));
+  };
+
+  const removePendingPiece = (tempId: string) => {
+    setPendingPieces((prev) => prev.filter((p) => p.tempId !== tempId));
+  };
 
   const isSafaRental = isSafaItem(rentalItem);
 const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 1;
@@ -508,6 +550,13 @@ const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 
       };
     });
 
+    for (const p of pendingPieces) {
+      const pItem = p.itemId ? getItem(p.itemId) : undefined;
+      const pQty = isSafaItem(pItem) ? Math.max(1, Number(p.quantity) || 1) : 1;
+      const pRate = Number(p.rate) || 0;
+      aggSubtotalLocal += pRate * pQty;
+    }
+
     // Use bill-level discount and security from the main form, just like in NewRentalDialog
     const aggDiscountLocal = Number(form.discount) || 0;
     const aggSecurityLocal = Number(form.securityAmount) || 0;
@@ -531,7 +580,7 @@ const rentalQuantity = isSafaRental ? Math.max(1, Number(form.quantity) || 1) : 
       aggTotal: aggTotalLocal,
       aggFinalDue: aggFinalDueLocal,
     };
-  }, [open, relatedRentals, getItem, itemEditors, form.discount, form.securityAmount, form.payments, form.status, form.securityReturned]);
+  }, [open, relatedRentals, pendingPieces, getItem, itemEditors, form.discount, form.securityAmount, form.payments, form.status, form.securityReturned]);
 
   const piecesData = computedPieces.pieces;
   const aggSubtotal = computedPieces.aggSubtotal;
@@ -1146,7 +1195,7 @@ Thank you for choosing ARIHANT COLLECTION !`;
   const handleSubmit = async (e: React.FormEvent) => {
     console.log('[EditRentalDialog] handleSubmit called.');
     e.preventDefault();
-    await ensureBillNo();
+    const ensuredBillNo = await ensureBillNo();
     const parsed = schema.safeParse(form);
     if (!parsed.success) {
       const errorMessage = parsed.error.issues[0]?.message ?? "Invalid input";
@@ -1159,6 +1208,8 @@ Thank you for choosing ARIHANT COLLECTION !`;
       toast.error("Selected piece not found");
       return;
     }
+
+    const targetBillNo = (parsed.data.billNo || ensuredBillNo || mainBillRental.billNo || rental.billNo || "").trim();
 
     const newStart = new Date(parsed.data.startDate || parsed.data.deliveryDate);
     newStart.setHours(0, 0, 0, 0);
@@ -1193,6 +1244,57 @@ Thank you for choosing ARIHANT COLLECTION !`;
       }
     }
 
+    const seenPendingItemIds = new Set<string>();
+    const validatedPendingPieces: Array<{ piece: (typeof pendingPieces)[number]; item: (typeof items)[number] }> = [];
+    for (let idx = 0; idx < pendingPieces.length; idx++) {
+      const p = pendingPieces[idx];
+      const trimmedNo = (p.itemNo || "").trim();
+      const itm = items.find(
+        (i) =>
+          i.id === p.itemId ||
+          i.customId === p.itemId ||
+          (trimmedNo &&
+            (String(i.customId || "").toLowerCase() === trimmedNo.toLowerCase() ||
+              String(i.id || "").toLowerCase() === trimmedNo.toLowerCase())),
+      );
+      if (!itm) {
+        toast.error(`New Piece ${relatedRentals.length + idx + 1}: Please select a valid item from inventory`);
+        return;
+      }
+      if (seenPendingItemIds.has(itm.id)) {
+        toast.error(`Duplicate item "${itm.name}" (${itm.customId || itm.id}) in newly added pieces`);
+        return;
+      }
+      seenPendingItemIds.add(itm.id);
+
+      const pStart = new Date(p.deliveryDate);
+      pStart.setHours(0, 0, 0, 0);
+      const pEnd = new Date(p.endDate);
+      pEnd.setHours(0, 0, 0, 0);
+      if (Number.isNaN(pStart.getTime()) || Number.isNaN(pEnd.getTime()) || pEnd < pStart) {
+        toast.error(`New Piece ${relatedRentals.length + idx + 1}: Return date must be on or after delivery date`);
+        return;
+      }
+
+      if (!isSafaItem(itm)) {
+        const conflict = rentals.find((r) => {
+          if (r.itemId !== itm.id && r.itemId !== itm.customId) return false;
+          if (r.status === "returned" || r.status === "cancelled") return false;
+          const existingStart = new Date(r.startDate || r.deliveryDate || "");
+          existingStart.setHours(0, 0, 0, 0);
+          const existingEnd = new Date(r.endDate || "");
+          existingEnd.setHours(0, 0, 0, 0);
+          return pStart.getTime() <= existingEnd.getTime() && pEnd.getTime() >= existingStart.getTime();
+        });
+        if (conflict) {
+          toast.error(`"${itm.name}" (${itm.customId || itm.id}) is already booked from ${formatDate(conflict.startDate)} to ${formatDate(conflict.endDate)}.`);
+          return;
+        }
+      }
+
+      validatedPendingPieces.push({ piece: p, item: itm });
+    }
+
     setLoading(true);
     try {
       const updatedPayments = (form.payments ?? []) as Array<{ amount: number; date: string; }>;
@@ -1205,7 +1307,7 @@ Thank you for choosing ARIHANT COLLECTION !`;
           const payload = {
             itemId: entryEditor.itemId || entry.itemId,
             itemNo: entryEditor.itemNo || entry.itemNo,
-            billNo: parsed.data.billNo ?? entryEditor.billNo ?? "",
+            billNo: targetBillNo || entryEditor.billNo || "",
             address: parsed.data.address ?? entryEditor.address ?? "",
             deliveryDate: entryEditor.deliveryDate,
             deliveryTime: entryEditor.deliveryTime,
@@ -1260,9 +1362,46 @@ Thank you for choosing ARIHANT COLLECTION !`;
         }),
       );
 
+      if (validatedPendingPieces.length > 0) {
+        await addRental({
+          customerId: rental.customerId,
+          billNo: targetBillNo,
+          address: parsed.data.address ?? form.address ?? "",
+          pieces: validatedPendingPieces.map(({ piece, item }) => ({
+            itemId: item.customId || item.id,
+            itemNo: piece.itemNo || item.customId || item.id,
+            deliveryDate: piece.deliveryDate,
+            endDate: piece.endDate,
+            deliveryTime: piece.deliveryTime || "10:00",
+            deliveryTimePeriod: piece.deliveryTimePeriod || "Morning",
+            endTime: piece.endTime || "10:00",
+            endTimePeriod: piece.endTimePeriod || "Morning",
+            rate: Number(piece.rate) || 0,
+            quantity: isSafaItem(item) ? Math.max(1, Number(piece.quantity) || 1) : 1,
+            remark: piece.remark || "",
+            status: parsed.data.status,
+          })),
+          advance: 0,
+          payments: [],
+          discount: 0,
+          securityAmount: 0,
+          billMakingDate: form.billMakingDate,
+          instaId: form.instaId ?? "",
+          ownerNumber: form.ownerNumber ?? "",
+          confirmationChecked: Boolean(form.confirmationChecked),
+          signature: form.signature ?? "",
+          status: parsed.data.status,
+        });
+        setPendingPieces([]);
+      }
+
       const updated = updates[0];
       onUpdated?.(updated);
-      toast.success(`${relatedRentals.length} rental item(s) updated`);
+      toast.success(
+        validatedPendingPieces.length > 0
+          ? `Bill ${targetBillNo || rental.id} updated (${validatedPendingPieces.length} piece(s) added)`
+          : `${relatedRentals.length} rental item(s) updated`,
+      );
       console.log('[EditRentalDialog] Submission successful.');
       setOpen(false);
     } catch (err) {
@@ -1396,18 +1535,14 @@ Thank you for choosing ARIHANT COLLECTION !`;
           <div className="space-y-4 rounded-lg border border-border bg-secondary/10 p-4">
             <div className="flex items-center justify-between border-b border-border pb-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Rental Pieces ({relatedRentals.length})
+                Rental Pieces ({relatedRentals.length + pendingPieces.length})
               </h3>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 className="text-xs text-gold hover:text-gold/80 hover:bg-gold/10 inline-flex items-center gap-1 h-7"
-                onClick={() => {
-                  setNewPieceDeliveryDate(form.deliveryDate || today());
-                  setNewPieceEndDate(form.endDate || today());
-                  setAddBillPieceOpen(true);
-                }}
+                onClick={addPendingPiece}
               >
                 <Plus className="h-3.5 w-3.5" /> Add piece
               </Button>
@@ -1779,6 +1914,235 @@ Thank you for choosing ARIHANT COLLECTION !`;
                            <Button type="button" variant="outline" disabled>Admin Confirm</Button>
                          </div>
                        </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {pendingPieces.map((piece, pIndex) => {
+                const pItem = piece.itemId ? getItem(piece.itemId) : undefined;
+                const pIsSafa = isSafaItem(pItem);
+                const pQty = pIsSafa ? Math.max(1, Number(piece.quantity) || 1) : 1;
+                const pSubtotal = (Number(piece.rate) || 0) * pQty;
+                return (
+                  <div key={piece.tempId} className="rounded-md border border-gold/40 bg-background p-4 space-y-3 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-gold uppercase tracking-wider">
+                          Piece {relatedRentals.length + pIndex + 1} ({piece.itemNo || pItem?.customId || "New"})
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-gold/15 text-gold border border-gold/30">
+                          New
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-semibold text-foreground">
+                          {formatCurrencyINR(pSubtotal)}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          title="Remove this piece"
+                          onClick={() => removePendingPiece(piece.tempId)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 mb-2">
+                      <div className="grid gap-1.5 sm:col-span-5 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-medium">Select Piece</Label>
+                          <button
+                            type="button"
+                            onClick={() => setAddInventoryOpen(true)}
+                            className="text-[11px] text-gold hover:underline inline-flex items-center gap-1"
+                          >
+                            <Plus className="h-3 w-3" /> New inventory item
+                          </button>
+                        </div>
+                        <Select
+                          value={piece.itemId}
+                          onValueChange={(selectedItemId) => {
+                            const selectedItem = items.find((i) => i.id === selectedItemId || i.customId === selectedItemId);
+                            updatePendingPiece(piece.tempId, {
+                              itemId: selectedItem?.id || selectedItemId,
+                              itemNo: selectedItem?.customId || selectedItem?.id || "",
+                              rate: selectedItem?.pricePerDay ?? 0,
+                              quantity: isSafaItem(selectedItem) ? Math.max(1, Number(piece.quantity) || 1) : 1,
+                            });
+                          }}
+                        >
+                          <SelectTrigger className="[&>span]:truncate h-10">
+                            <SelectValue placeholder="Choose a piece..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {items.map((i) => (
+                              <SelectItem key={i.id} value={i.id}>
+                                ({i.customId || i.id}) {i.name} - {formatCurrencyINR(i.pricePerDay)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="grid gap-1.5 sm:col-span-4 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-medium">Item No</Label>
+                          {(() => {
+                            const trimmed = piece.itemNo.trim();
+                            if (!trimmed) return null;
+                            const matched = items.find((i) => String(i.customId || '').toLowerCase() === trimmed.toLowerCase() || String(i.id || '').toLowerCase() === trimmed.toLowerCase());
+                            if (matched) {
+                              return (
+                                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                                  ✓ {matched.name}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="text-xs font-semibold text-red-600 dark:text-red-400 flex items-center gap-1">
+                                ✕ Not in inventory
+                              </span>
+                            );
+                          })()}
+                        </div>
+                        <Input
+                          className="h-10"
+                          value={piece.itemNo}
+                          placeholder="Item No (e.g. 2990)"
+                          onChange={(e) => {
+                            const itemNo = e.target.value;
+                            const trimmed = itemNo.trim();
+                            const found = trimmed ? items.find((i) => String(i.customId || '').toLowerCase() === trimmed.toLowerCase() || String(i.id || '').toLowerCase() === trimmed.toLowerCase()) : undefined;
+                            if (found) {
+                              updatePendingPiece(piece.tempId, {
+                                itemNo,
+                                itemId: found.id,
+                                rate: found.pricePerDay ?? 0,
+                                quantity: isSafaItem(found) ? Math.max(1, Number(piece.quantity) || 1) : 1,
+                              });
+                            } else {
+                              updatePendingPiece(piece.tempId, { itemNo, itemId: "", rate: 0 });
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div className="grid gap-1.5 sm:col-span-3 min-w-0">
+                        <Label className="text-xs font-medium">Rate (INR)</Label>
+                        <Input
+                          className="h-10"
+                          type="number"
+                          min={0}
+                          value={piece.rate}
+                          onChange={(e) => updatePendingPiece(piece.tempId, { rate: Number(e.target.value) })}
+                        />
+                      </div>
+                    </div>
+
+                    {pIsSafa && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-2">
+                        <div className="grid gap-1.5">
+                          <Label className="text-xs font-medium">Quantity</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={piece.quantity}
+                            onChange={(e) => updatePendingPiece(piece.tempId, { quantity: Math.max(1, Number(e.target.value) || 1) })}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-2">
+                      <div className="grid gap-2 p-3 border border-border/70 rounded-md bg-secondary/20">
+                        <Label className="font-semibold text-gold text-xs">Delivery</Label>
+                        <div className="grid gap-1">
+                          <Label className="text-[11px] text-muted-foreground">Date</Label>
+                          <DateInput
+                            value={piece.deliveryDate}
+                            onChange={(val) => updatePendingPiece(piece.tempId, { deliveryDate: val })}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="grid gap-1">
+                            <Label className="text-[11px] text-muted-foreground">Time</Label>
+                            <Input
+                              type="time"
+                              value={piece.deliveryTime || "10:00"}
+                              onChange={(e) => updatePendingPiece(piece.tempId, { deliveryTime: e.target.value, deliveryTimePeriod: getTimePeriod(e.target.value) })}
+                            />
+                          </div>
+                          <div className="grid gap-1">
+                            <Label className="text-[11px] text-muted-foreground">Period</Label>
+                            <Select
+                              value={piece.deliveryTimePeriod || "Morning"}
+                              onValueChange={(val) => updatePendingPiece(piece.tempId, { deliveryTimePeriod: val })}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="Period" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="Morning">Morning</SelectItem>
+                                <SelectItem value="Afternoon">Afternoon</SelectItem>
+                                <SelectItem value="Evening">Evening</SelectItem>
+                                <SelectItem value="Night">Night</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-2 p-3 border border-border/70 rounded-md bg-secondary/20">
+                        <Label className="font-semibold text-gold text-xs">Return</Label>
+                        <div className="grid gap-1">
+                          <Label className="text-[11px] text-muted-foreground">Date</Label>
+                          <DateInput
+                            value={piece.endDate}
+                            onChange={(val) => updatePendingPiece(piece.tempId, { endDate: val })}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="grid gap-1">
+                            <Label className="text-[11px] text-muted-foreground">Time</Label>
+                            <Input
+                              type="time"
+                              value={piece.endTime || "10:00"}
+                              onChange={(e) => updatePendingPiece(piece.tempId, { endTime: e.target.value, endTimePeriod: getTimePeriod(e.target.value) })}
+                            />
+                          </div>
+                          <div className="grid gap-1">
+                            <Label className="text-[11px] text-muted-foreground">Period</Label>
+                            <Select
+                              value={piece.endTimePeriod || "Morning"}
+                              onValueChange={(val) => updatePendingPiece(piece.tempId, { endTimePeriod: val })}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="Period" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="Morning">Morning</SelectItem>
+                                <SelectItem value="Afternoon">Afternoon</SelectItem>
+                                <SelectItem value="Evening">Evening</SelectItem>
+                                <SelectItem value="Night">Night</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-1.5">
+                      <Label className="text-xs font-medium">Remark</Label>
+                      <Textarea
+                        rows={2}
+                        value={piece.remark}
+                        placeholder="Any special notes for this piece"
+                        onChange={(e) => updatePendingPiece(piece.tempId, { remark: e.target.value })}
+                      />
                     </div>
                   </div>
                 );
@@ -2262,166 +2626,6 @@ Thank you for choosing ARIHANT COLLECTION !`;
     />
 
     {/* Dialog to add another piece to the current bill */}
-    <Dialog open={addBillPieceOpen} onOpenChange={setAddBillPieceOpen}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Add Piece to Bill ({form.billNo || "Draft"})</DialogTitle>
-          <DialogDescription>
-            Select a piece from inventory to add to this rental bill.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4 py-2">
-          <div className="grid gap-2">
-            <Label>Select Piece</Label>
-            <Select
-              value={newPieceItemId}
-              onValueChange={(val) => {
-                setNewPieceItemId(val);
-                const itm = items.find((i) => i.id === val || i.customId === val);
-                if (itm) {
-                  setNewPieceItemNo(itm.customId || itm.id);
-                  setNewPieceRate(itm.pricePerDay || 0);
-                }
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Choose a piece..." />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((i) => (
-                  <SelectItem key={i.id} value={i.id}>
-                    ({i.customId || i.id}) {i.name} - {formatCurrencyINR(i.pricePerDay)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-2">
-              <div className="flex items-center justify-between">
-                <Label>Item No</Label>
-                {(() => {
-                  const trimmed = newPieceItemNo.trim();
-                  if (!trimmed) return null;
-                  const matched = items.find(i => String(i.customId || '').toLowerCase() === trimmed.toLowerCase() || String(i.id || '').toLowerCase() === trimmed.toLowerCase());
-                  if (matched) {
-                    return (
-                      <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                        ✓ {matched.name}
-                      </span>
-                    );
-                  }
-                  return (
-                    <span className="text-xs font-semibold text-red-600 dark:text-red-400 flex items-center gap-1">
-                      ✕ Not in inventory
-                    </span>
-                  );
-                })()}
-              </div>
-              <Input
-                value={newPieceItemNo}
-                placeholder="Item No"
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setNewPieceItemNo(val);
-                  const trimmed = val.trim();
-                  const itm = trimmed ? items.find((i) => String(i.customId || '').toLowerCase() === trimmed.toLowerCase() || String(i.id || '').toLowerCase() === trimmed.toLowerCase()) : undefined;
-                  if (itm) {
-                    setNewPieceItemId(itm.id);
-                    setNewPieceRate(itm.pricePerDay || 0);
-                  } else {
-                    setNewPieceItemId("");
-                    setNewPieceRate(0);
-                  }
-                }}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label>Rate (INR)</Label>
-              <Input
-                type="number"
-                min={0}
-                value={newPieceRate}
-                onChange={(e) => setNewPieceRate(Number(e.target.value))}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-2">
-              <Label>Delivery Date</Label>
-              <DateInput
-                value={newPieceDeliveryDate}
-                onChange={setNewPieceDeliveryDate}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label>Return Date</Label>
-              <DateInput
-                value={newPieceEndDate}
-                onChange={setNewPieceEndDate}
-              />
-            </div>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" type="button" onClick={() => setAddBillPieceOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            className="bg-gold text-gold-foreground hover:bg-gold/90"
-            disabled={newPieceLoading || !newPieceItemId}
-            onClick={async () => {
-              if (!newPieceItemId) {
-                toast.error("Please select a piece to add");
-                return;
-              }
-              const itm = items.find((i) => i.id === newPieceItemId || i.customId === newPieceItemId);
-              setNewPieceLoading(true);
-              try {
-                const payload: any = {
-                  customerId: rental.customerId,
-                  billNo: form.billNo,
-                  address: form.address,
-                  pieces: [{
-                    itemId: itm?.id || newPieceItemId,
-                    itemNo: itm?.customId || newPieceItemNo,
-                    deliveryDate: newPieceDeliveryDate,
-                    endDate: newPieceEndDate,
-                    deliveryTime: "10:00",
-                    deliveryTimePeriod: "Morning",
-                    endTime: "10:00",
-                    endTimePeriod: "Morning",
-                    rate: newPieceRate,
-                    quantity: 1,
-                    remark: "",
-                    status: form.status,
-                  }],
-                  advance: 0,
-                  payments: [],
-                  discount: 0,
-                  securityAmount: 0,
-                  status: form.status,
-                };
-                await addRental(payload);
-                toast.success("Piece added to bill");
-                setAddBillPieceOpen(false);
-                setNewPieceItemId("");
-                setNewPieceItemNo("");
-                setNewPieceRate(0);
-              } catch (err: any) {
-                toast.error(err.message || "Failed to add piece");
-              } finally {
-                setNewPieceLoading(false);
-              }
-            }}
-          >
-            {newPieceLoading ? "Adding..." : "Add Piece"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
     {/* Dialog to cancel the rental order or a specific piece */}
     <CancelOrderDialog
       rental={mainBillRental}
